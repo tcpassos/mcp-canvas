@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Canvas</title>
+    <link rel="stylesheet" href="./src/ui/style.css" />
+  </head>
+  <body>
+    <div id="bar" hidden>
+      <button id="brush" aria-pressed="true">Brush</button>
+      <button id="eraser" aria-pressed="false">Eraser</button>
+      <button id="move" aria-pressed="false" title="Drag the picture (or hold Space)">Move</button>
+      <label id="sizing">Size <input id="size" type="range" /></label>
+      <span class="group">
+        <button id="undo" title="Ctrl+Z">Undo</button>
+        <button id="redo" title="Ctrl+Shift+Z">Redo</button>
+        <button id="clear">Clear</button>
+      </span>
+      <span class="group">
+        <button id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="zoom-in" title="Zoom in (or Ctrl + wheel)" aria-label="Zoom in">+</button>
+        <button id="expand" aria-pressed="false" hidden>Full window</button>
+      </span>
+      <button id="done" class="primary">Done</button>
+    </div>
+    <div id="frame" hidden>
+      <div id="world">
+        <img id="picture" alt="The image to mark" draggable="false" />
+        <canvas id="paint"></canvas>
+      </div>
+      <div id="ring" hidden></div>
+    </div>
+    <div id="status" role="status">Loading…</div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

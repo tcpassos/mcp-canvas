@@ -1,0 +1,21 @@
+{
+  "name": "mcp-canvas",
+  "version": "0.1.0",
+  "description": "A light image canvas (mask painting, sketching) as an MCP App.",
+  "scripts": {
+    "test": "vitest run",
+    "build": "tsc && vite build && node scripts/place.mjs",
+    "typecheck": "tsc",
+    "e2e": "node tests/e2e/run.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  },
+  "type": "module",
+  "private": "true"
+}

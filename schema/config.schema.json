@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tcpassos/mcp-canvas/schema/config.schema.json",
+  "title": "mcp-canvas config",
+  "description": "What a server tells the canvas page to do. It travels under the key \"mcp-canvas\" in the `_meta` of the result of the tool that opens the page, in its structured content, or in a JSON text block.",
+  "type": "object",
+  "required": ["version", "mode", "width", "height", "saveTool"],
+  "properties": {
+    "version": { "const": 1 },
+    "mode": {
+      "enum": ["mask", "sketch"],
+      "description": "mask: paint over a picture. sketch: draw on a blank sheet."
+    },
+    "width": { "type": "integer", "minimum": 1, "maximum": 8192, "description": "Canvas width in pixels. Strokes are reported in these pixels." },
+    "height": { "type": "integer", "minimum": 1, "maximum": 8192 },
+    "image": {
+      "type": "object",
+      "description": "The picture to paint over, sent with the config.",
+      "required": ["mimeType", "data"],
+      "properties": {
+        "mimeType": { "type": "string" },
+        "data": { "type": "string", "description": "Base64." }
+      }
+    },
+    "imageTool": { "$ref": "#/$defs/toolCall", "description": "A tool the page calls to get the picture: the first image block of its result." },
+    "saveTool": { "$ref": "#/$defs/toolCall", "description": "Called on Done with `arguments` plus the strokes as text." },
+    "strokesArgument": { "type": "string", "default": "strokes", "description": "Name of the argument the strokes go in." },
+    "labels": {
+      "type": "object",
+      "properties": {
+        "hint": { "type": "string", "description": "Shown while the user draws." },
+        "saved": { "type": "string", "description": "Shown after a save, unless the save tool answers with a `message`." }
+      }
+    }
+  },
+  "$defs": {
+    "toolCall": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "arguments": { "type": "object" }
+      }
+    }
+  }
+}

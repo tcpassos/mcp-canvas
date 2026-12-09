@@ -1,0 +1,39 @@
+// A stand-in for a chat program: it frames the built page and answers the MCP Apps
+// messages the page sends, recording them for the test to read.
+export function hostHtml(pageHtml, options) {
+  const script = `
+    const options = ${JSON.stringify(options)};
+    const frame = document.getElementById("app");
+    window.calls = []; window.saved = null; window.mode = "inline";
+    const send = (message) => frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
+    window.addEventListener("message", (event) => {
+      const msg = event.data;
+      if (!msg || !msg.method) return;
+      window.calls.push(msg.method + (msg.params && msg.params.name ? ":" + msg.params.name : ""));
+      const answer = (result) => send({ id: msg.id, result });
+      if (msg.method === "ui/initialize") {
+        answer({ hostContext: { displayMode: "inline", availableDisplayModes: options.modes } });
+      } else if (msg.method === "ui/notifications/initialized") {
+        send({ method: "ui/notifications/tool-result", params: options.toolResult });
+      } else if (msg.method === "ui/request-display-mode") {
+        window.mode = msg.params.mode;
+        frame.className = msg.params.mode;
+        answer({ mode: msg.params.mode });
+      } else if (msg.method === "ui/notifications/size-changed") {
+        if (window.mode === "inline") frame.style.height = msg.params.height + "px";
+      } else if (msg.method === "tools/call") {
+        if (msg.params.name === options.imageToolName) {
+          answer({ content: [{ type: "text", text: "{}" }, { type: "image", ...options.image }] });
+        } else {
+          window.saved = msg.params;
+          answer(options.saveAnswer);
+        }
+      }
+    });
+    frame.srcdoc = ${JSON.stringify(pageHtml).replaceAll("</", "<\\/")};
+  `;
+  return `<!doctype html><html><body style="margin:0;background:#1f2937">
+    <style>#app{width:700px;height:300px;border:0;background:#fff;display:block}
+           #app.fullscreen{position:fixed;inset:0;width:100vw;height:100vh !important}</style>
+    <iframe id="app"></iframe><script>${script}</script></body></html>`;
+}

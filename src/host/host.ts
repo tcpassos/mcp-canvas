@@ -1,0 +1,63 @@
+import type { Size } from "../core/geometry";
+
+export type DisplayMode = "inline" | "fullscreen" | "pip";
+
+/** A content block of a tool result, as far as the canvas reads it. */
+export interface ContentBlock {
+  readonly type: string;
+  readonly text?: string;
+  readonly data?: string;
+  readonly mimeType?: string;
+}
+
+export interface ToolResult {
+  readonly content?: readonly ContentBlock[];
+  readonly structuredContent?: Readonly<Record<string, unknown>>;
+  readonly isError?: boolean;
+  readonly _meta?: Readonly<Record<string, unknown>>;
+}
+
+export interface HostInfo {
+  readonly displayMode: DisplayMode;
+  readonly availableDisplayModes: readonly DisplayMode[];
+}
+
+/**
+ * The program that shows the canvas, seen from the canvas. The editor only knows this
+ * interface: `McpAppHost` speaks MCP Apps to a chat program, and a page of your own
+ * can implement it to use the editor without one.
+ */
+export interface Host {
+  /** Starts the conversation with the host. */
+  connect(): Promise<HostInfo>;
+  /** The result of the tool that opened the page. */
+  onToolResult(listener: (result: ToolResult) => void): void;
+  onDisplayMode(listener: (mode: DisplayMode) => void): void;
+  /** Calls a tool of the server that owns the page. */
+  callTool(name: string, args: Readonly<Record<string, unknown>>): Promise<ToolResult>;
+  /** Asks for another display mode. Answers with the mode the host set. */
+  requestDisplayMode(mode: DisplayMode): Promise<DisplayMode>;
+  /** Tells the host how large the page's content is, so it can size the frame. */
+  notifySize(size: Size): void;
+}
+
+/** What a tool answered: its structured content, or its first JSON text block. */
+export function payload(result: ToolResult): Record<string, unknown> {
+  if (result.isError) {
+    const block = result.content?.find((c) => c.type === "text");
+    throw new Error(block?.text ?? "the tool failed");
+  }
+  if (result.structuredContent) return { ...result.structuredContent };
+  for (const block of result.content ?? []) {
+    if (block.type !== "text" || block.text === undefined) continue;
+    try {
+      const parsed: unknown = JSON.parse(block.text);
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      /* not JSON */
+    }
+  }
+  return {};
+}

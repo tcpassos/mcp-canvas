@@ -1,0 +1,22 @@
+[project]
+name = "mcp-canvas"
+version = "0.1.0"
+description = "A light image canvas (mask painting, sketching) as an MCP App: the page and the Python side."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["pillow>=10"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+example = ["mcp>=2"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["mcp_canvas"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

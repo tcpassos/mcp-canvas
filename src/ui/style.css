@@ -1,0 +1,39 @@
+html, body { margin: 0; padding: 0; background: transparent; }
+[hidden] { display: none !important; }
+body { font: 14px/1.4 var(--font-sans, system-ui, sans-serif);
+       color: var(--color-text-primary, CanvasText); padding: 8px; }
+
+#bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.group { display: inline-flex; gap: 4px; }
+button { font: inherit; padding: 6px 12px; border-radius: 6px; cursor: pointer;
+         border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+         background: transparent; color: inherit; }
+button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 18%, transparent); }
+button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+button:disabled { opacity: .5; cursor: default; }
+label { display: flex; align-items: center; gap: 6px; }
+
+/* The frame keeps the picture's shape; the world inside it is what zooms and moves. */
+#frame { position: relative; overflow: hidden; border-radius: 8px; line-height: 0;
+         width: min(100%, var(--natural-width)); aspect-ratio: var(--ratio);
+         touch-action: none; cursor: crosshair; user-select: none; }
+#frame.ringed { cursor: none; }
+#frame.moving { cursor: grab; }
+#frame.sheet { box-sizing: border-box; background: #fff; border: 1px solid #9ca3af; }
+#world { position: absolute; inset: 0; transform-origin: 0 0; }
+#picture { width: 100%; height: 100%; display: block; -webkit-user-drag: none; }
+#paint { position: absolute; inset: 0; width: 100%; height: 100%; }
+#frame:not(.sheet) #paint { opacity: .55; }
+
+/* The brush, drawn at its real size where the pointer is. */
+#ring { position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: none;
+        box-sizing: border-box; border: 1.5px solid #fff; outline: 1px solid #000;
+        will-change: transform; }
+
+/* Taking the whole window, where the chat program allows it. */
+body.full { min-height: 100vh; box-sizing: border-box; }
+body.full #frame { margin: 0 auto;
+                   width: min(100%, calc((100vh - 110px) * var(--ratio))); }
+
+#status { margin-top: 6px; min-height: 1.4em; }
+#status.error { color: #dc2626; }
