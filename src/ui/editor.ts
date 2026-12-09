@@ -1,14 +1,14 @@
-import { type CanvasConfig, findConfig, parseConfig } from "../core/config";
-import { CanvasDocument } from "../core/document";
-import { distance, type Point, type Size } from "../core/geometry";
-import { encodeStrokes } from "../core/stroke";
-import { FIT, panBy, type View, zoomAt } from "../core/viewport";
-import { type DisplayMode, type Host, payload, type ToolResult } from "../host/host";
-import { PanTool } from "../tools/panTool";
-import { StrokeTool } from "../tools/strokeTool";
-import type { PointerPlace, Tool, ToolContext } from "../tools/tool";
-import { Renderer } from "../view/renderer";
-import type { Dom } from "./dom";
+import { type CanvasConfig, findConfig, parseConfig } from "../core/config.js";
+import { CanvasDocument } from "../core/document.js";
+import { distance, type Point, type Size } from "../core/geometry.js";
+import { encodeStrokes } from "../core/stroke.js";
+import { FIT, panBy, type View, zoomAt } from "../core/viewport.js";
+import { type DisplayMode, type Host, payload, type ToolResult } from "../host/host.js";
+import { PanTool } from "../tools/panTool.js";
+import { StrokeTool } from "../tools/strokeTool.js";
+import type { PointerPlace, Tool, ToolContext } from "../tools/tool.js";
+import { Renderer } from "../view/renderer.js";
+import type { Dom } from "./dom.js";
 
 const MASK_COLOR = "#ff2d55";
 const PEN_COLOR = "#111";

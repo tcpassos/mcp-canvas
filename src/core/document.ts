@@ -1,4 +1,4 @@
-import type { Stroke } from "./stroke";
+import type { Stroke } from "./stroke.js";
 
 type Listener = () => void;
 

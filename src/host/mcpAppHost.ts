@@ -1,6 +1,6 @@
-import type { Size } from "../core/geometry";
-import type { DisplayMode, Host, HostInfo, ToolResult } from "./host";
-import { RpcChannel } from "./rpc";
+import type { Size } from "../core/geometry.js";
+import type { DisplayMode, Host, HostInfo, ToolResult } from "./host.js";
+import { RpcChannel } from "./rpc.js";
 
 /** The MCP Apps protocol version this page speaks. */
 export const PROTOCOL_VERSION = "2026-01-26";

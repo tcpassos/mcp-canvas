@@ -1,4 +1,4 @@
-import { clamp, type Point, type Size } from "./geometry";
+import { clamp, type Point, type Size } from "./geometry.js";
 
 /** How the picture sits in its frame: `scale` times larger, moved by `x`, `y` frame pixels. */
 export interface View {

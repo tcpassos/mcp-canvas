@@ -65,6 +65,51 @@ def save_mask(image_id: str, strokes: str) -> str:
 
 [`examples/server.py`](examples/server.py) is a complete server to run and copy from.
 
+## Use it from TypeScript (Node)
+
+```
+npm install github:tcpassos/mcp-canvas
+```
+
+The package has no dependencies. With the MCP TypeScript SDK:
+
+```ts
+import { canvasConfig, drawMask, encodePng, page, RESOURCE_MIME, toolResult } from "mcp-canvas";
+
+server.registerResource("canvas", "ui://my-server/canvas", { mimeType: RESOURCE_MIME }, async (uri) => ({
+  contents: [{ uri: uri.href, mimeType: RESOURCE_MIME, text: page() }],
+}));
+
+server.registerTool("mark_area", {
+  description: "Show an image with a brush, for the user to paint an area of it.",
+  inputSchema: { image_id: z.string() },
+  _meta: { ui: { resourceUri: "ui://my-server/canvas" } },
+}, async ({ image_id }) => {
+  const { jpeg, width, height } = await shrunk(image_id);     // at most 1024 on the longest side
+  const config = canvasConfig({
+    mode: "mask", width, height, image: jpeg,
+    imageTool: "canvas_image", imageArguments: { image_id },
+    saveTool: "save_mask", saveArguments: { image_id },
+  });
+  const result = toolResult(config, { message: "Ask the user to paint the area." });
+  return { content: [{ type: "text", text: result.text }], _meta: result.meta };
+});
+
+server.registerTool("save_mask", {
+  inputSchema: { image_id: z.string(), strokes: z.string() },
+  _meta: { ui: { visibility: ["app"] } },
+}, async ({ image_id, strokes }) => {
+  const mask = drawMask(strokes, await sizeOf(image_id));     // { width, height, data }: white is painted
+  await store(image_id, encodePng(mask));
+  return { content: [{ type: "text", text: JSON.stringify({ message: "Area saved." }) }] };
+});
+```
+
+`drawMask` and `drawSketch` give one byte per pixel; `encodePng` makes a PNG file of
+it. The package does not read or shrink pictures: use the image library you already
+have, and `canvasSize` for the size to shrink to.
+[`examples/server.ts`](examples/server.ts) is a complete server.
+
 ## Use it from another language
 
 Serve [`python/mcp_canvas/canvas.html`](python/mcp_canvas/canvas.html) (or `dist/index.html`
@@ -101,7 +146,8 @@ One stroke per `;`, in the order drawn. `size` is the brush width and `x,y` whol
 numbers, both in canvas pixels (the config's `width` × `height`); an `e` after the size
 marks an eraser stroke. To draw them: for each stroke a round-capped line of that width
 through its points, white for a brush and black for an eraser, on black.
-[`python/mcp_canvas/strokes.py`](python/mcp_canvas/strokes.py) is forty lines to port.
+[`python/mcp_canvas/strokes.py`](python/mcp_canvas/strokes.py) and
+[`src/server/strokes.ts`](src/server/strokes.ts) are the two versions to port from.
 
 The save tool may answer with JSON `{"message": "…"}` to show the user, or
 `{"error": "…"}`.
@@ -119,9 +165,9 @@ no page.
 ## Develop
 
 ```
-npm install
-npm test            # the core, without a browser
-npm run build       # dist/index.html, copied to python/mcp_canvas/canvas.html
+npm install         # builds too
+npm run build       # dist/index.html (copied to python/mcp_canvas/canvas.html) and dist/lib
+npm test            # the core and the Node library, without a browser
 npm run e2e         # the built page in Chromium, framed by a stand-in chat program
 pip install -e "python[test,example]" && pytest python
 ```
@@ -135,6 +181,7 @@ src/tools/    what the pointer does: brush, eraser, move. A new tool implements 
 src/view/     drawing strokes on the canvas
 src/host/     the program that shows the page: `Host`, and MCP Apps over postMessage
 src/ui/       the editor that joins them, and the page's elements
+src/server/   the Node library: the page, the config, the strokes as images
 python/       the page, the config and the strokes for a Python server
 ```
 

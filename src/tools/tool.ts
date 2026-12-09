@@ -1,4 +1,4 @@
-import type { Point } from "../core/geometry";
+import type { Point } from "../core/geometry.js";
 
 /** What a tool may do to the editor while the user works with it. */
 export interface ToolContext {

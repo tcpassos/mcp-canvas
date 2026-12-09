@@ -1,4 +1,4 @@
-import type { Size } from "../core/geometry";
+import type { Size } from "../core/geometry.js";
 
 export type DisplayMode = "inline" | "fullscreen" | "pip";
 

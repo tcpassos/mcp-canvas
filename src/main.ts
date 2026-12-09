@@ -1,6 +1,6 @@
-import { McpAppHost } from "./host/mcpAppHost";
-import { findDom } from "./ui/dom";
-import { Editor } from "./ui/editor";
+import { McpAppHost } from "./host/mcpAppHost.js";
+import { findDom } from "./ui/dom.js";
+import { Editor } from "./ui/editor.js";
 
 declare const __VERSION__: string;
 

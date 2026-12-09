@@ -1,5 +1,5 @@
-import type { Point } from "../core/geometry";
-import type { Stroke } from "../core/stroke";
+import type { Point } from "../core/geometry.js";
+import type { Stroke } from "../core/stroke.js";
 
 /** Draws strokes on the paint canvas. An eraser stroke takes paint away. */
 export class Renderer {

@@ -1,4 +1,4 @@
-import type { Point } from "./geometry";
+import type { Point } from "./geometry.js";
 
 /** One movement of the brush: its width, whether it erases, and where it went. */
 export interface Stroke {

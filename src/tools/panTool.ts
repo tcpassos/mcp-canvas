@@ -1,5 +1,5 @@
-import type { Point } from "../core/geometry";
-import type { PointerPlace, Tool, ToolContext } from "./tool";
+import type { Point } from "../core/geometry.js";
+import type { PointerPlace, Tool, ToolContext } from "./tool.js";
 
 /** Drags the picture around in its frame, once it is zoomed in. */
 export class PanTool implements Tool {

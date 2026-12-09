@@ -1,5 +1,5 @@
-import { distance, type Point } from "../core/geometry";
-import type { PointerPlace, Tool, ToolContext } from "./tool";
+import { distance, type Point } from "../core/geometry.js";
+import type { PointerPlace, Tool, ToolContext } from "./tool.js";
 
 /** The brush and the eraser: both leave a stroke, one of them marked `erase`. */
 export class StrokeTool implements Tool {

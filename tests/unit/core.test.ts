@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, findConfig, parseConfig } from "../../src/core/config";
-import { CanvasDocument } from "../../src/core/document";
-import { decodeStrokes, encodeStrokes, type Stroke } from "../../src/core/stroke";
-import { FIT, panBy, zoomAt } from "../../src/core/viewport";
+import { ConfigError, findConfig, parseConfig } from "../../src/core/config.js";
+import { CanvasDocument } from "../../src/core/document.js";
+import { decodeStrokes, encodeStrokes, type Stroke } from "../../src/core/stroke.js";
+import { FIT, panBy, zoomAt } from "../../src/core/viewport.js";
 
 const stroke = (size: number, erase = false): Stroke => ({ size, erase, points: [{ x: 1, y: 2 }, { x: 30.4, y: 40.6 }] });
 

@@ -13,9 +13,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci          # builds too (prepare)
       - run: npm test
-      - run: npm run build
       - name: The page in the Python package is the one built from these sources
         run: git diff --exit-code python/mcp_canvas/canvas.html
       - run: npm install --no-save playwright && npx playwright install --with-deps chromium

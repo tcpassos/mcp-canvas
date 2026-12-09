@@ -21,6 +21,22 @@ export interface CanvasConfig {
   readonly labels: Labels;
 }
 
+/**
+ * The config as a server writes it: what `parseConfig` accepts, with everything that
+ * has a default left optional. `schema/config.schema.json` in another form.
+ */
+export interface CanvasConfigMessage {
+  version: 1;
+  mode: "mask" | "sketch";
+  width: number;
+  height: number;
+  image?: InlineImage;
+  imageTool?: { name: string; arguments?: Record<string, unknown> };
+  saveTool: { name: string; arguments?: Record<string, unknown> };
+  strokesArgument?: string;
+  labels?: Labels;
+}
+
 export interface InlineImage {
   readonly mimeType: string;
   /** Base64. */

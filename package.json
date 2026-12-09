@@ -4,18 +4,37 @@
   "description": "A light image canvas (mask painting, sketching) as an MCP App.",
   "scripts": {
     "test": "vitest run",
-    "build": "tsc && vite build && node scripts/place.mjs",
+    "build": "tsc && vite build && tsc -p tsconfig.lib.json && node scripts/place.mjs && tsc -p tsconfig.examples.json",
     "typecheck": "tsc",
-    "e2e": "node tests/e2e/run.mjs"
+    "e2e": "node tests/e2e/run.mjs",
+    "prepare": "npm run build"
   },
   "license": "MIT",
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vite-plugin-singlefile": "^2.3.4",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   },
   "type": "module",
-  "private": "true"
+  "exports": {
+    ".": {
+      "types": "./dist/lib/server/index.d.ts",
+      "default": "./dist/lib/server/index.js"
+    },
+    "./canvas.html": "./dist/index.html"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tcpassos/mcp-canvas.git"
+  }
 }
