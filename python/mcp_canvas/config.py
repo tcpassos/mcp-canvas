@@ -7,6 +7,10 @@ from typing import Any, Literal
 
 #: The key the config travels under, in `_meta` and in the tool's JSON text.
 CONFIG_KEY = "mcp-canvas"
+#: The tools a config can pick among.
+TOOLS = ("brush", "eraser", "rect", "ellipse", "lasso", "fill", "move")
+#: Most regions a canvas can have.
+REGIONS_MAX = 6
 
 
 def canvas_config(
@@ -23,6 +27,9 @@ def canvas_config(
     strokes_argument: str = "strokes",
     hint: str | None = None,
     saved: str | None = None,
+    tools: list[str] | None = None,
+    brush: dict[str, int] | None = None,
+    regions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """A config for the page.
 
@@ -33,12 +40,28 @@ def canvas_config(
 
     A mask needs its picture: pass `image` (the bytes; they travel in `_meta`, which a
     chat program does not show the language model), `image_tool` (a tool the page
-    calls to get it, for chat programs that drop `_meta`), or both.
+    calls to get it, for chat programs that drop `_meta`), or both. On a sketch the
+    picture is optional and is shown faintly under the sheet, to trace over.
+
+    `tools` picks the tools offered and the order of their buttons, among `TOOLS`
+    (default: every tool that suits the mode). `brush` sets the brush width in canvas
+    pixels, `{"size": ..., "min": ..., "max": ...}` (default: sized against the canvas).
+
+    `regions` lets the user paint several named regions (a mask only): `{}` to let
+    them add regions, `{"names": [...]}` to open with these, `"max"` for how many
+    there can be. The save tool then gets one line per region; read it with
+    `draw_regions`.
     """
     if mode not in ("mask", "sketch"):
         raise ValueError("mode must be mask or sketch")
     if mode == "mask" and image is None and image_tool is None:
         raise ValueError("a mask needs image or image_tool")
+    if tools is not None and (not tools or any(tool not in TOOLS for tool in tools)):
+        raise ValueError(f"tools must be some of {', '.join(TOOLS)}")
+    if regions is not None and mode != "mask":
+        raise ValueError("regions are for a mask")
+    _check_brush(brush)
+    _check_regions(regions)
     config: dict[str, Any] = {
         "version": 1, "mode": mode, "width": int(width), "height": int(height),
         "saveTool": {"name": save_tool, "arguments": dict(save_arguments or {})},
@@ -52,7 +75,42 @@ def canvas_config(
     labels = {key: value for key, value in (("hint", hint), ("saved", saved)) if value}
     if labels:
         config["labels"] = labels
+    if tools is not None:
+        config["tools"] = list(tools)
+    if brush is not None:
+        config["brush"] = dict(brush)
+    if regions is not None:
+        config["regions"] = dict(regions)
     return config
+
+
+def _check_brush(brush: dict[str, int] | None) -> None:
+    """The page's own rules, so a mistake shows here and not when the page opens."""
+    if brush is None:
+        return
+    for key, value in brush.items():
+        if key not in ("size", "min", "max"):
+            raise ValueError("brush takes size, min and max")
+        if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 2048:
+            raise ValueError(f"brush {key} must be a whole number from 1 to 2048")
+    low, size, high = brush.get("min"), brush.get("size"), brush.get("max")
+    given = [value for value in (low, size, high) if value is not None]
+    if given != sorted(given):
+        raise ValueError("brush needs min <= size <= max")
+
+
+def _check_regions(regions: dict[str, Any] | None) -> None:
+    if regions is None:
+        return
+    names = regions.get("names", [])
+    if (not isinstance(names, list) or any(not isinstance(name, str) or not name.strip() for name in names)
+            or len({name.strip() for name in names}) != len(names)):
+        raise ValueError("regions names must be a list of names that differ")
+    most = regions.get("max", REGIONS_MAX)
+    if not isinstance(most, int) or isinstance(most, bool) or not 1 <= most <= REGIONS_MAX:
+        raise ValueError(f"regions max must be a whole number from 1 to {REGIONS_MAX}")
+    if len(names) > most:
+        raise ValueError("regions has more names than max")
 
 
 def tool_result(config: dict[str, Any], **told: Any) -> tuple[str, dict[str, Any]]:

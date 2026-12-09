@@ -33,7 +33,7 @@ export function hostHtml(pageHtml, options) {
     frame.srcdoc = ${JSON.stringify(pageHtml).replaceAll("</", "<\\/")};
   `;
   return `<!doctype html><html><body style="margin:0;background:#1f2937">
-    <style>#app{width:700px;height:300px;border:0;background:#fff;display:block}
+    <style>#app{width:min(700px,100vw);height:300px;border:0;background:#fff;display:block}
            #app.fullscreen{position:fixed;inset:0;width:100vw;height:100vh !important}</style>
     <iframe id="app"></iframe><script>${script}</script></body></html>`;
 }

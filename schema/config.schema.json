@@ -15,7 +15,7 @@
     "height": { "type": "integer", "minimum": 1, "maximum": 8192 },
     "image": {
       "type": "object",
-      "description": "The picture to paint over, sent with the config.",
+      "description": "The picture to paint over (a mask) or to trace over (a sketch), sent with the config.",
       "required": ["mimeType", "data"],
       "properties": {
         "mimeType": { "type": "string" },
@@ -23,8 +23,37 @@
       }
     },
     "imageTool": { "$ref": "#/$defs/toolCall", "description": "A tool the page calls to get the picture: the first image block of its result." },
-    "saveTool": { "$ref": "#/$defs/toolCall", "description": "Called on Done with `arguments` plus the strokes as text." },
+    "saveTool": { "$ref": "#/$defs/toolCall", "description": "Called on Done with `arguments` plus what was drawn as text." },
     "strokesArgument": { "type": "string", "default": "strokes", "description": "Name of the argument the strokes go in." },
+    "tools": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["brush", "eraser", "rect", "ellipse", "lasso", "fill", "move"] },
+      "description": "The tools offered, in the order of their buttons. Default: every tool that suits the mode (a sketch has no lasso)."
+    },
+    "brush": {
+      "type": "object",
+      "description": "Brush width in canvas pixels: where the slider starts and how far it goes. Default: sized against the canvas.",
+      "properties": {
+        "size": { "type": "integer", "minimum": 1, "maximum": 2048 },
+        "min": { "type": "integer", "minimum": 1, "maximum": 2048 },
+        "max": { "type": "integer", "minimum": 1, "maximum": 2048 }
+      }
+    },
+    "regions": {
+      "type": "object",
+      "description": "Lets the user paint several named regions (a mask only). The save tool then gets one line per region, `name=marks`.",
+      "properties": {
+        "max": { "type": "integer", "minimum": 1, "maximum": 6, "description": "How many regions there can be. Default: 5, or the number of names if that is more." },
+        "names": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 24 },
+          "description": "The regions the canvas opens with. Default: one, Region 1."
+        }
+      }
+    },
     "labels": {
       "type": "object",
       "properties": {

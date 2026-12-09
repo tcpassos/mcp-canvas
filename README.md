@@ -3,14 +3,25 @@
 A light canvas for a chat: the user paints an area of a picture, or draws on a blank
 sheet, inside the conversation, and your MCP server gets what they drew. It is an
 [MCP App](https://modelcontextprotocol.io/extensions/apps/overview): one HTML file of
-about 20 KB, with no dependencies and no network access, that any MCP server can serve.
+about 50 KB, with no dependencies and no network access, that any MCP server can serve.
 
-- Brush and eraser, with the brush shown at its real size under the pointer.
-- Undo, redo, clear (`Ctrl+Z`, `Ctrl+Shift+Z`); `[` and `]` change the brush size.
-- Zoom (`+` and `−`, `Ctrl` + wheel, pinch) and move (hold `Space`, the Move tool, two
-  fingers).
-- The whole window, in chat programs that offer it.
-- Mouse, pen and touch.
+- Brush and eraser, with the brush shown at its real size under the pointer. `Shift`
+  draws a straight line; `Alt` or the right button takes paint away with any tool.
+- Rectangle, ellipse, lasso and bucket, to mark a large area without painting all of
+  it; invert, to mark everything except what was painted.
+- Several named regions on one picture, each in its colour, when your server asks for
+  them.
+- A moving outline around what is marked, the overlay's strength, a look at the
+  picture without it.
+- Undo, redo, clear (`Ctrl+Z`, `Ctrl+Shift+Z`); `[` and `]` change the brush size; a
+  letter selects each tool.
+- Zoom (`Ctrl` + wheel, pinch, the buttons) and move (hold `Space`, the Move tool, two
+  fingers). The whole window, in chat programs that offer it.
+- On a sketch: a pen, outlined shapes, and a picture under the sheet to trace over
+  (sent by your server, or pasted or dropped by the user).
+- Mouse, pen and touch; a layout of its own on a narrow screen.
+
+Your server picks which of the tools are offered.
 
 What it is for: inpainting masks and pose or layout sketches for image models, driven
 from a chat. It was taken out of [easel](https://github.com/tcpassos/easel).
@@ -26,10 +37,10 @@ page ── calls ──> your tool `save_mask(strokes=…)`    (hidden from the
 1. Your server serves the page as a `ui://` resource and has a tool that declares it.
 2. That tool answers with a **config** under the key `mcp-canvas`: the mode, the size,
    the picture, and the tool to call on Done.
-3. The page sends back the **strokes as text** (`48:120,80 130,84;…`), not a picture:
+3. The page sends back **what was drawn as text** (`48:120,80 130,84;…`), not a picture:
    a chat program may show the user the arguments before it runs the save tool, and a
    few hundred characters can be shown where an image cannot. Your server draws the
-   mask from them.
+   mask from it.
 
 Neither the picture nor the mask passes through the language model.
 
@@ -63,6 +74,9 @@ def save_mask(image_id: str, strokes: str) -> str:
     return json.dumps({"message": "Area saved. Now say what to put there."})
 ```
 
+`canvas_config` also takes `tools=[...]` (which tools, in which order),
+`brush={"size": ..., "min": ..., "max": ...}` and `regions={"names": [...]}`; with
+regions, `draw_regions` gives one mask per region and `draw_mask` all of them as one.
 [`examples/server.py`](examples/server.py) is a complete server to run and copy from.
 
 ## Use it from TypeScript (Node)
@@ -105,8 +119,8 @@ server.registerTool("save_mask", {
 });
 ```
 
-`drawMask` and `drawSketch` give one byte per pixel; `encodePng` makes a PNG file of
-it. The package does not read or shrink pictures: use the image library you already
+`drawMask`, `drawRegions` and `drawSketch` give one byte per pixel; `encodePng` makes a
+PNG file of it. `canvasConfig` also takes `tools`, `brush` and `regions`. The package does not read or shrink pictures: use the image library you already
 have, and `canvasSize` for the size to shrink to.
 [`examples/server.ts`](examples/server.ts) is a complete server.
 
@@ -127,6 +141,16 @@ from a build) with the MIME type `text/html;profile=mcp-app`, and send a config:
 }
 ```
 
+Optional, all of them:
+
+| | |
+|---|---|
+| `tools` | Which tools are offered and in which order, among `brush`, `eraser`, `rect`, `ellipse`, `lasso`, `fill`, `move`. Default: all that suit the mode. |
+| `brush` | `{ "size", "min", "max" }` in canvas pixels. Default: sized against the canvas. |
+| `regions` | A mask only. `{}` lets the user add named regions; `{ "names": ["hair", "coat"] }` opens with these; `"max"` is how many there can be (6 at most). Without it there is one mask and no list of regions. |
+| `image`, `imageTool` on a sketch | A picture shown faintly under the sheet, to trace over. |
+| `strokesArgument` | The name of the argument the text goes in. Default `strokes`. |
+
 [`schema/config.schema.json`](schema/config.schema.json) is the full description.
 
 **Where the config goes.** The page reads it from the result of the tool that opened
@@ -136,16 +160,31 @@ show the language model, and the config without `image` in the text, with an
 `imageTool`: some chat programs do not pass `_meta` to the page, and then it asks for
 the picture.
 
-**What comes back.** The save tool is called with its `arguments` plus `strokes`:
+**What comes back.** The save tool is called with its `arguments` plus `strokes`, a
+list of marks joined by `;` in the order they were drawn:
 
 ```
-size:x,y x,y ...;size:x,y ...        48:120,80 130,84 150,90;60e:400,300
+48:120,80 130,84 150,90          a stroke: brush width, then the points it went through
+60e:400,300                      the same with an e: an eraser stroke
+a:50,50 250,50 250,200 50,200    an area: a filled outline (rectangle, ellipse, lasso, bucket)
+a:0,0 9,0 9,9 0,9|3,3 6,3 6,6    rings separated by |: inside is where an odd number overlap
+ae:100,80 200,80 150,170         the same with an e: paint taken away
+i                                invert: what is painted so far becomes what is not
 ```
 
-One stroke per `;`, in the order drawn. `size` is the brush width and `x,y` whole
-numbers, both in canvas pixels (the config's `width` × `height`); an `e` after the size
-marks an eraser stroke. To draw them: for each stroke a round-capped line of that width
-through its points, white for a brush and black for an eraser, on black.
+Sizes and `x,y` are whole numbers in canvas pixels (the config's `width` × `height`).
+To draw them, start from black and take the marks in order: a stroke is a round-capped
+line of its width through its points, an area is its rings filled by the even-odd rule,
+both white, or black when they erase; `i` swaps black and white.
+
+With `regions` in the config the text has one line per region that has something
+painted, `name=marks`, and each region is drawn on its own:
+
+```
+hair=48:120,80 130,84
+coat=a:50,300 250,300 250,500 50,500
+```
+
 [`python/mcp_canvas/strokes.py`](python/mcp_canvas/strokes.py) and
 [`src/server/strokes.ts`](src/server/strokes.ts) are the two versions to port from.
 
@@ -156,7 +195,7 @@ The save tool may answer with JSON `{"message": "…"}` to show the user, or
 
 | | |
 |---|---|
-| Open WebUI 0.13.5 | Shows the page in the conversation. Offers no full window. Asks the user to confirm the save. |
+| Open WebUI 0.13.5 | Shows the page in the conversation. Offers no full window. Asks the user to confirm the save. (Seen with the first version of the page; the current one is not tried there yet.) |
 | Others | Not tried yet. The page speaks MCP Apps `2026-01-26` and uses only `ui/initialize`, `tools/call`, `ui/request-display-mode` and size notifications. |
 
 A chat program that does not show MCP Apps still calls your tool; the user just sees
@@ -169,6 +208,7 @@ npm install         # builds too
 npm run build       # dist/index.html (copied to python/mcp_canvas/canvas.html) and dist/lib
 npm test            # the core and the Node library, without a browser
 npm run e2e         # the built page in Chromium, framed by a stand-in chat program
+npm run playground  # dist/playground.html: the page with a stand-in chat, to try by hand
 pip install -e "python[test,example]" && pytest python
 ```
 
@@ -176,13 +216,15 @@ The built page is committed in the Python package so that installing from git ne
 Node; CI fails when it is not the one the sources build.
 
 ```
-src/core/     strokes, the document and its history, the config, zoom arithmetic (no DOM)
-src/tools/    what the pointer does: brush, eraser, move. A new tool implements `Tool`
-src/view/     drawing strokes on the canvas
+src/core/     marks and their text form, the document and its history, the config,
+              shapes, the bucket's fill, zoom arithmetic (no DOM)
+src/tools/    what the pointer does: brush, eraser, shapes, lasso, bucket, move.
+              A new tool implements `Tool` and gets an entry in `toolbox.ts`
+src/view/     drawing the layers on the canvas, and the outline around them
 src/host/     the program that shows the page: `Host`, and MCP Apps over postMessage
-src/ui/       the editor that joins them, and the page's elements
-src/server/   the Node library: the page, the config, the strokes as images
-python/       the page, the config and the strokes for a Python server
+src/ui/       the editor that joins them, the list of regions, the page's elements
+src/server/   the Node library: the page, the config, what was drawn as images
+python/       the same for a Python server
 ```
 
 To use the editor in a page of your own, without a chat program, implement `Host`

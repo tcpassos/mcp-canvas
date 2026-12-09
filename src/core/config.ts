@@ -1,3 +1,5 @@
+import { cleanName } from "./mark.js";
+
 /**
  * What a server tells the canvas to do. It arrives with the result of the tool that
  * opened the page (see `findConfig`). `schema/config.schema.json` describes the same
@@ -10,7 +12,7 @@ export interface CanvasConfig {
   /** Size of the canvas in pixels. Strokes are reported in these pixels. */
   readonly width: number;
   readonly height: number;
-  /** The picture to paint over, sent with the config... */
+  /** The picture to paint over (a mask) or to trace over (a sketch), sent with the config... */
   readonly image?: InlineImage;
   /** ...or a tool the page calls to get it (the first image block of its result). */
   readonly imageTool?: ToolCall;
@@ -19,6 +21,31 @@ export interface CanvasConfig {
   /** Name of the argument the strokes go in. Default `strokes`. */
   readonly strokesArgument: string;
   readonly labels: Labels;
+  /** The tools offered, in the order of their buttons. */
+  readonly tools: readonly ToolId[];
+  readonly brush: BrushRange;
+  /** Present when the user may paint several named regions (a mask only). */
+  readonly regions?: Regions;
+}
+
+export const TOOL_IDS = ["brush", "eraser", "rect", "ellipse", "lasso", "fill", "move"] as const;
+export type ToolId = (typeof TOOL_IDS)[number];
+
+/** Most regions a canvas can have: one per colour of the palette. */
+export const REGIONS_MAX = 6;
+
+/** Brush width in canvas pixels: where the slider starts and how far it goes. */
+export interface BrushRange {
+  readonly size: number;
+  readonly min: number;
+  readonly max: number;
+}
+
+export interface Regions {
+  /** How many regions there can be. */
+  readonly max: number;
+  /** The regions the canvas opens with. */
+  readonly names: readonly string[];
 }
 
 /**
@@ -35,6 +62,12 @@ export interface CanvasConfigMessage {
   saveTool: { name: string; arguments?: Record<string, unknown> };
   strokesArgument?: string;
   labels?: Labels;
+  /** Default: every tool that suits the mode. */
+  tools?: ToolId[];
+  /** Default: sized against the canvas. */
+  brush?: { size?: number; min?: number; max?: number };
+  /** Leave out for a single mask. `{}` lets the user add regions; `names` opens with these. */
+  regions?: { max?: number; names?: string[] };
 }
 
 export interface InlineImage {
@@ -84,6 +117,59 @@ function toolCall(value: unknown, where: string): ToolCall {
   return { name: text(value, "name", where), arguments: args ?? {} };
 }
 
+function tools(value: unknown, mode: "mask" | "sketch"): ToolId[] {
+  if (value === undefined) return TOOL_IDS.filter((id) => mode === "mask" || id !== "lasso");
+  if (!Array.isArray(value) || value.length === 0) throw new ConfigError("tools must be a list of tool names");
+  const known: readonly string[] = TOOL_IDS;
+  for (const id of value) {
+    if (typeof id !== "string" || !known.includes(id)) {
+      throw new ConfigError(`tools: ${String(id)} is not one of ${TOOL_IDS.join(", ")}`);
+    }
+  }
+  if (!value.some((id) => id !== "move" && id !== "eraser")) throw new ConfigError("tools needs one that draws");
+  return [...new Set(value as ToolId[])];
+}
+
+function brush(value: unknown, mode: "mask" | "sketch", width: number): BrushRange {
+  if (value !== undefined && !isObject(value)) throw new ConfigError("brush must be an object");
+  const given = (key: string): number | undefined => {
+    const number = value?.[key];
+    if (number === undefined) return undefined;
+    if (typeof number !== "number" || !Number.isInteger(number) || number < 1 || number > 2048) {
+      throw new ConfigError(`brush.${key} must be a whole number from 1 to 2048`);
+    }
+    return number;
+  };
+  // Sized against the canvas, so the brush is as easy to use on a phone, where the
+  // picture is shown small, as on a large screen. A sketch gets a thin pen.
+  const [low, start, high] = mode === "mask" ? [width / 80, width / 12, width / 3] : [width / 400, width / 160, width / 16];
+  // What is left out follows what is given, so one number alone is never a contradiction.
+  const least = Math.min(given("size") ?? Infinity, given("max") ?? Infinity);
+  const min = given("min") ?? Math.min(Math.max(1, Math.round(low)), least);
+  const max = given("max") ?? Math.max(min, given("size") ?? 0, Math.round(high));
+  const size = given("size") ?? Math.min(max, Math.max(min, Math.round(start), mode === "sketch" ? 2 : 1));
+  if (min > max || size < min || size > max) throw new ConfigError("brush needs min <= size <= max");
+  return { size, min, max };
+}
+
+function regions(value: unknown, mode: "mask" | "sketch"): Regions | undefined {
+  if (value === undefined) return undefined;
+  if (!isObject(value)) throw new ConfigError("regions must be an object");
+  if (mode !== "mask") throw new ConfigError("regions are for a mask");
+  const names = value["names"] ?? [];
+  if (!Array.isArray(names) || names.some((name) => typeof name !== "string" || !cleanName(name))) {
+    throw new ConfigError("regions.names must be a list of names");
+  }
+  const cleaned = (names as string[]).map(cleanName);
+  if (new Set(cleaned).size !== cleaned.length) throw new ConfigError("regions.names must differ");
+  const max = value["max"] ?? Math.max(cleaned.length, REGIONS_MAX - 1);
+  if (typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > REGIONS_MAX) {
+    throw new ConfigError(`regions.max must be a whole number from 1 to ${REGIONS_MAX}`);
+  }
+  if (cleaned.length > max) throw new ConfigError("regions.names has more names than regions.max");
+  return { max, names: cleaned };
+}
+
 /** Checks a config a server sent. Throws `ConfigError` naming what is wrong. */
 export function parseConfig(value: unknown): CanvasConfig {
   if (!isObject(value)) throw new ConfigError("the canvas config must be an object");
@@ -113,16 +199,21 @@ export function parseConfig(value: unknown): CanvasConfig {
   if (mode === "mask" && !inline && imageTool === undefined) {
     throw new ConfigError("a mask needs image or imageTool");
   }
+  const width = side(value, "width");
+  const several = regions(value["regions"], mode);
   return {
     version: 1,
     mode,
-    width: side(value, "width"),
+    width,
     height: side(value, "height"),
     ...(inline ? { image: inline } : {}),
     ...(imageTool !== undefined ? { imageTool: toolCall(imageTool, "imageTool") } : {}),
     saveTool: toolCall(value["saveTool"], "saveTool"),
     strokesArgument: strokesArgument ?? "strokes",
     labels: { ...(hint !== undefined ? { hint } : {}), ...(saved !== undefined ? { saved } : {}) },
+    tools: tools(value["tools"], mode),
+    brush: brush(value["brush"], mode, width),
+    ...(several ? { regions: several } : {}),
   };
 }
 

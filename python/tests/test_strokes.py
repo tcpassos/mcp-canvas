@@ -5,7 +5,7 @@ from PIL import Image
 
 import mcp_canvas
 from mcp_canvas import (CONFIG_KEY, StrokeError, canvas_config, canvas_size, draw_mask,
-                        draw_sketch, feather, page, shrink_for_canvas, tool_result)
+                        draw_regions, draw_sketch, feather, page, shrink_for_canvas, tool_result)
 
 
 def test_the_page_is_one_self_contained_file():
@@ -33,10 +33,39 @@ def test_a_canvas_of_its_own_size_is_respected():
     assert mask.getpixel((200, 200)) == 255
 
 
-@pytest.mark.parametrize("bad", ["", "  ", "nonsense", "10:1,1;oops", "0:5,5", "10e:50,50", "10:99999,5"])
+@pytest.mark.parametrize("bad", ["", "  ", "nonsense", "10:1,1;oops", "10:1,1;", "0:5,5", "10e:50,50", "10:99999,5"])
 def test_what_cannot_be_used_is_refused(bad):
     with pytest.raises(StrokeError):
         draw_mask(bad, (256, 256))
+
+
+def test_an_area_is_filled_leaves_its_hole_and_can_take_paint_away():
+    mask = draw_mask("a:100,100 300,100 300,300 100,300|180,180 220,180 220,220 180,220", (512, 512))
+    assert [mask.getpixel(p) for p in ((150, 150), (200, 200), (50, 50), (100, 100))] == [255, 0, 0, 255]
+    cut = draw_mask("a:100,100 300,100 300,300 100,300;ae:90,90 200,90 200,200 90,200", (512, 512))
+    assert cut.getpixel((150, 150)) == 0 and cut.getpixel((250, 250)) == 255
+    with pytest.raises(StrokeError, match="three points"):
+        draw_mask("a:1,1 2,2", (512, 512))
+    with pytest.raises(StrokeError, match="leaves the canvas"):
+        draw_mask("a:1,1 900,2 5,5", (512, 512))
+
+
+def test_invert_turns_over_what_is_painted_so_far():
+    mask = draw_mask("40:100,100;i;40:400,400", (512, 512))
+    assert [mask.getpixel(p) for p in ((100, 100), (300, 300), (400, 400))] == [0, 255, 255]
+
+
+def test_one_mask_per_region_and_all_of_them_together():
+    text = "hair=40:100,100\ncoat=a:300,300 400,300 400,400 300,400;40e:100,100"
+    regions = draw_regions(text, (512, 512))
+    assert [name for name, _ in regions] == ["hair", "coat"]
+    assert regions[0][1].getpixel((100, 100)) == 255 and regions[0][1].getpixel((350, 350)) == 0
+    assert regions[1][1].getpixel((100, 100)) == 0 and regions[1][1].getpixel((350, 350)) == 255
+    merged = draw_mask(text, (512, 512))
+    assert [merged.getpixel(p) for p in ((100, 100), (350, 350), (250, 250))] == [255, 255, 0]
+    assert [name for name, _ in draw_regions("40:100,100", (512, 512))] == [""]
+    with pytest.raises(StrokeError):
+        draw_regions("hair=40:100,100\n40:5,5", (512, 512))
 
 
 def test_a_sketch_is_dark_lines_on_white():
@@ -68,6 +97,21 @@ def test_config_and_tool_result():
     assert told["message"] == "Ask the user to paint."
     assert "image" not in told[CONFIG_KEY] and told[CONFIG_KEY]["imageTool"]["name"] == "canvas_image"
     assert meta[CONFIG_KEY]["image"]["mimeType"] == "image/jpeg"
+
+
+def test_config_carries_tools_brush_and_regions():
+    config = canvas_config("mask", 640, 480, save_tool="s", image_tool="i", tools=["brush", "eraser"],
+                           brush={"size": 24}, regions={"names": ["hair"]})
+    assert config["tools"] == ["brush", "eraser"] and config["brush"] == {"size": 24}
+    assert config["regions"] == {"names": ["hair"]}
+    with pytest.raises(ValueError):
+        canvas_config("mask", 10, 10, save_tool="s", image_tool="i", tools=["spray"])
+    with pytest.raises(ValueError):
+        canvas_config("sketch", 10, 10, save_tool="s", regions={})
+    for bad in ({"brush": {"size": 9999}}, {"brush": {"min": 50, "max": 20}}, {"regions": {"max": 9}},
+                {"regions": {"names": ["a", "a"]}}, {"regions": {"names": ["a", "b"], "max": 1}}):
+        with pytest.raises(ValueError):
+            canvas_config("mask", 10, 10, save_tool="s", image_tool="i", **bad)
 
 
 def test_a_mask_config_needs_its_picture():

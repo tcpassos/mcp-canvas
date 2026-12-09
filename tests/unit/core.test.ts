@@ -1,54 +1,113 @@
 import { describe, expect, it } from "vitest";
 import { ConfigError, findConfig, parseConfig } from "../../src/core/config.js";
 import { CanvasDocument } from "../../src/core/document.js";
-import { decodeStrokes, encodeStrokes, type Stroke } from "../../src/core/stroke.js";
+import { area2, floodRings, simplify, trace } from "../../src/core/fill.js";
+import { cleanName, decodeLayers, decodeMarks, encodeLayers, encodeMarks, type Mark } from "../../src/core/mark.js";
+import { ellipse, rectangle, squared } from "../../src/core/shapes.js";
 import { FIT, panBy, zoomAt } from "../../src/core/viewport.js";
 
-const stroke = (size: number, erase = false): Stroke => ({ size, erase, points: [{ x: 1, y: 2 }, { x: 30.4, y: 40.6 }] });
+const stroke = (x: number, erase = false): Mark => ({ kind: "stroke", size: 20, erase, points: [{ x, y: 0 }] });
 
-describe("strokes as text", () => {
-  it("writes size, eraser mark and whole pixels", () => {
-    expect(encodeStrokes([stroke(12), stroke(40, true)])).toBe("12:1,2 30,41;40e:1,2 30,41");
+describe("marks as text", () => {
+  it("writes strokes the way a server reads them", () => {
+    const marks: Mark[] = [
+      { kind: "stroke", size: 40, erase: false, points: [{ x: 10.4, y: 20.6 }, { x: 30, y: 40 }] },
+      { kind: "stroke", size: 12, erase: true, points: [{ x: 5, y: 5 }] },
+    ];
+    expect(encodeMarks(marks)).toBe("40:10,21 30,40;12e:5,5");
+    expect(decodeMarks("40:10,21 30,40;12e:5,5")).toEqual([
+      { ...marks[0], points: [{ x: 10, y: 21 }, { x: 30, y: 40 }] }, marks[1],
+    ]);
+    expect(decodeMarks("  ")).toEqual([]);
+    expect(() => decodeMarks("nonsense")).toThrow();
   });
-  it("reads back what it wrote", () => {
-    const text = "12:1,2 30,41;40e:5,6";
-    expect(encodeStrokes(decodeStrokes(text))).toBe(text);
+
+  it("writes areas with their rings, and an invert", () => {
+    const marks: Mark[] = [
+      { kind: "area", erase: false, rings: [rectangle({ x: 0, y: 0 }, { x: 10, y: 10 }), rectangle({ x: 2, y: 2 }, { x: 4, y: 4 })] },
+      { kind: "invert" },
+      { kind: "area", erase: true, rings: [[{ x: 1, y: 1 }, { x: 5, y: 1 }, { x: 3, y: 4 }]] },
+    ];
+    const text = encodeMarks(marks);
+    expect(text).toBe("a:0,0 10,0 10,10 0,10|2,2 4,2 4,4 2,4;i;ae:1,1 5,1 3,4");
+    expect(decodeMarks(text)).toEqual(marks);
+    expect(() => decodeMarks("a:1,1 2,2")).toThrow(/three points/);
   });
-  it("refuses what is not a stroke", () => {
-    expect(() => decodeStrokes("12:1,2;nonsense")).toThrow();
+
+  it("writes regions one per line, and leaves out the empty ones", () => {
+    const layers = [
+      { id: 1, name: "hair", color: 0, marks: [stroke(1)] },
+      { id: 2, name: "empty", color: 1, marks: [] },
+      { id: 3, name: "a=b; c", color: 2, marks: [stroke(2)] },
+    ];
+    expect(encodeLayers(layers, true)).toBe("hair=20:1,0\na b c=20:2,0");
+    expect(encodeLayers(layers, false)).toBe("20:1,0;20:2,0");
+    expect(decodeLayers("hair=20:1,0\na b c=20:2,0").map((layer) => layer.name)).toEqual(["hair", "a b c"]);
+    expect(decodeLayers("20:1,0")).toEqual([{ name: "", marks: [stroke(1)] }]);
+    expect(cleanName("  a\nvery long name that goes on and on  ")).toHaveLength(24);
   });
 });
 
-describe("the document", () => {
-  it("undoes and redoes one stroke at a time", () => {
+describe("document", () => {
+  const fresh = (): CanvasDocument => {
     const doc = new CanvasDocument();
-    doc.add(stroke(1));
-    doc.add(stroke(2));
+    doc.reset([{ name: "", color: 0 }]);
+    return doc;
+  };
+  const marksOf = (doc: CanvasDocument): Mark[] => doc.layers.flatMap((layer) => [...layer.marks]);
+
+  it("undoes and redoes", () => {
+    const doc = fresh();
+    doc.add(1, stroke(1));
+    doc.add(1, stroke(2));
     expect(doc.undo()).toBe(true);
-    expect(doc.strokes.map((s) => s.size)).toEqual([1]);
+    expect(marksOf(doc)).toEqual([stroke(1)]);
     expect(doc.redo()).toBe(true);
-    expect(doc.strokes.map((s) => s.size)).toEqual([1, 2]);
+    expect(marksOf(doc)).toHaveLength(2);
+    expect(doc.redo()).toBe(false);
   });
-  it("brings back what clear took away", () => {
-    const doc = new CanvasDocument();
-    doc.add(stroke(1));
+
+  it("forgets what was undone once something new is drawn", () => {
+    const doc = fresh();
+    doc.add(1, stroke(1));
+    doc.undo();
+    doc.add(1, stroke(3));
+    expect(doc.canRedo).toBe(false);
+    expect(marksOf(doc)).toEqual([stroke(3)]);
+  });
+
+  it("clear is one step that undo takes back, and does nothing on an empty canvas", () => {
+    const doc = fresh();
+    doc.clear();
+    expect(doc.canUndo).toBe(false);
+    doc.add(1, stroke(1));
+    doc.add(1, stroke(2));
     doc.clear();
     expect(doc.isEmpty).toBe(true);
     doc.undo();
-    expect(doc.strokes).toHaveLength(1);
+    expect(marksOf(doc)).toHaveLength(2);
   });
-  it("forgets the redo once something new is drawn", () => {
-    const doc = new CanvasDocument();
-    doc.add(stroke(1));
+
+  it("adds, renames and removes regions, each a step of its own", () => {
+    const doc = fresh();
+    const second = doc.addLayer("clothes", 1);
+    doc.add(second, stroke(5));
+    doc.renameLayer(second, "coat");
+    expect(doc.layers.map((layer) => layer.name)).toEqual(["", "coat"]);
+    doc.removeLayer(second);
+    expect(doc.layers).toHaveLength(1);
+    doc.removeLayer(1); // the last one stays
+    expect(doc.layers).toHaveLength(1);
     doc.undo();
-    doc.add(stroke(3));
-    expect(doc.canRedo).toBe(false);
+    expect(doc.layers[1]?.marks).toEqual([stroke(5)]);
+    expect(doc.addLayer("more", 2)).not.toBe(second);
   });
+
   it("tells its listeners", () => {
-    const doc = new CanvasDocument();
+    const doc = fresh();
     let calls = 0;
     const stop = doc.subscribe(() => calls++);
-    doc.add(stroke(1));
+    doc.add(1, stroke(1));
     doc.undo();
     stop();
     doc.redo();
@@ -56,46 +115,129 @@ describe("the document", () => {
   });
 });
 
-describe("the config", () => {
-  const base = { version: 1, mode: "sketch", width: 640, height: 480, saveTool: { name: "save" } };
-  it("fills what was left out", () => {
-    const config = parseConfig(base);
-    expect(config.strokesArgument).toBe("strokes");
-    expect(config.saveTool.arguments).toEqual({});
+describe("the bucket", () => {
+  // A 12x10 canvas with a painted box outline from (2,2) to (8,7), one pixel wide.
+  const width = 12;
+  const height = 10;
+  const box = new Uint8Array(width * height);
+  for (let y = 2; y <= 7; y++) for (let x = 2; x <= 8; x++) if (x === 2 || x === 8 || y === 2 || y === 7) box[y * width + x] = 1;
+  const painted = (index: number): boolean => box[index] === 1;
+
+  it("fills the inside of an outline, up to the paint", () => {
+    const rings = floodRings(painted, width, height, { x: 5, y: 5 });
+    expect(rings).toEqual([[{ x: 3, y: 3 }, { x: 8, y: 3 }, { x: 8, y: 7 }, { x: 3, y: 7 }]]);
   });
-  it("wants a picture for a mask", () => {
-    expect(() => parseConfig({ ...base, mode: "mask" })).toThrow(ConfigError);
-    expect(parseConfig({ ...base, mode: "mask", imageTool: { name: "img" } }).imageTool?.name).toBe("img");
+
+  it("fills the outside around it, leaving a hole", () => {
+    const rings = floodRings(painted, width, height, { x: 0, y: 0 });
+    expect(rings).toHaveLength(2);
+    const areas = rings.map((ring) => area2(ring) / 2).sort((a, b) => a - b);
+    expect(areas).toEqual([-(7 * 6), width * height]); // the hole goes the other way round
   });
-  it("names what is wrong", () => {
-    expect(() => parseConfig({ ...base, width: 0 })).toThrow(/width/);
-    expect(() => parseConfig({ ...base, version: 2 })).toThrow(/version/);
-    expect(() => parseConfig({ ...base, saveTool: {} })).toThrow(/saveTool/);
+
+  it("empties the painted patch that was clicked, and nothing outside the canvas", () => {
+    const rings = floodRings(painted, width, height, { x: 2, y: 2 });
+    expect(rings).toHaveLength(2); // the outline of the box and of its inside
+    expect(floodRings(painted, width, height, { x: -1, y: 3 })).toEqual([]);
   });
-  it("is found in _meta first, then structured content, then JSON text", () => {
-    const text = { type: "text", text: JSON.stringify({ "mcp-canvas": { from: "text" } }) };
-    expect(findConfig({ content: [text], _meta: { "mcp-canvas": { from: "meta" } } })).toEqual({ from: "meta" });
-    expect(findConfig({ content: [text], structuredContent: { "mcp-canvas": { from: "structured" } } }))
-      .toEqual({ from: "structured" });
-    expect(findConfig({ content: [{ type: "text", text: "not json" }, text] })).toEqual({ from: "text" });
-    expect(findConfig({ content: [] })).toBeUndefined();
+
+  it("traces a diagonal touch without losing an edge", () => {
+    const patch = Uint8Array.of(1, 0, 0, 1); // 2x2, two pixels touching at a corner
+    const rings = trace(patch, 2, 2);
+    expect(rings.reduce((total, ring) => total + ring.length, 0)).toBe(8);
+    expect(rings.reduce((total, ring) => total + area2(ring) / 2, 0)).toBe(2);
+  });
+
+  it("straightens the stairs of a pixel outline", () => {
+    const stairs = Array.from({ length: 20 }, (_, i) => [{ x: i, y: i }, { x: i + 1, y: i }]).flat();
+    const ring = [...stairs, { x: 20, y: 20 }, { x: 0, y: 20 }];
+    expect(simplify(ring, 1).length).toBeLessThan(6);
   });
 });
 
-describe("the view", () => {
+describe("shapes", () => {
+  it("makes a rectangle, an ellipse inside its box, and a square with Shift", () => {
+    expect(rectangle({ x: 1, y: 2 }, { x: 5, y: 8 })).toHaveLength(4);
+    const round = ellipse({ x: 0, y: 0 }, { x: 100, y: 50 });
+    expect(round.length).toBeGreaterThanOrEqual(16);
+    expect(Math.max(...round.map((p) => p.x))).toBeCloseTo(100);
+    expect(Math.min(...round.map((p) => p.y))).toBeGreaterThanOrEqual(0);
+    expect(squared({ x: 10, y: 10 }, { x: 40, y: 0 })).toEqual({ x: 40, y: -20 });
+  });
+});
+
+describe("viewport", () => {
   const frame = { width: 400, height: 300 };
-  it("keeps the place under the pointer still while zooming", () => {
+
+  it("keeps the place under the pointer where it is while zooming", () => {
     const anchor = { x: 100, y: 60 };
     const view = zoomAt(FIT, 2, anchor, frame);
-    expect(view.scale).toBe(2);
-    // The canvas point that was under the anchor is under it still.
-    expect((anchor.x - view.x) / view.scale).toBeCloseTo(anchor.x);
-    expect((anchor.y - view.y) / view.scale).toBeCloseTo(anchor.y);
+    expect((anchor.x - view.x) / view.scale).toBeCloseTo(100);
+    expect((anchor.y - view.y) / view.scale).toBeCloseTo(60);
   });
-  it("never shows an empty band, and never zooms out past the whole picture", () => {
-    const zoomed = zoomAt(FIT, 2, { x: 0, y: 0 }, frame);
-    expect(panBy(zoomed, 500, 500, frame)).toMatchObject({ x: 0, y: 0 });
-    expect(panBy(zoomed, -5000, -5000, frame)).toMatchObject({ x: -400, y: -300 });
-    expect(zoomAt(zoomed, 0.01, { x: 10, y: 10 }, frame)).toEqual(FIT);
+
+  it("never zooms out past the whole picture, nor in past the limit", () => {
+    expect(zoomAt(FIT, 0.2, { x: 0, y: 0 }, frame)).toEqual(FIT);
+    expect(zoomAt(FIT, 100, { x: 0, y: 0 }, frame).scale).toBe(8);
+  });
+
+  it("does not let the picture leave the frame", () => {
+    const zoomed = zoomAt(FIT, 2, { x: 200, y: 150 }, frame);
+    const moved = panBy(zoomed, 10_000, -10_000, frame);
+    expect(moved.x).toBe(0);
+    expect(moved.y).toBe(frame.height * (1 - moved.scale));
+  });
+});
+
+describe("config", () => {
+  const base = { version: 1, mode: "mask", width: 640, height: 480, image: { mimeType: "image/png", data: "AA==" }, saveTool: { name: "save_mask" } };
+
+  it("fills in what a server may leave out", () => {
+    const config = parseConfig(base);
+    expect(config.strokesArgument).toBe("strokes");
+    expect(config.saveTool.arguments).toEqual({});
+    expect(config.tools).toEqual(["brush", "eraser", "rect", "ellipse", "lasso", "fill", "move"]);
+    expect(config.brush).toEqual({ size: 53, min: 8, max: 213 });
+    expect(config.regions).toBeUndefined();
+    const sketch = parseConfig({ ...base, mode: "sketch", image: undefined });
+    expect(sketch.tools).not.toContain("lasso");
+    expect(sketch.brush).toEqual({ size: 4, min: 2, max: 40 });
+  });
+
+  it("takes the tools, the brush and the regions a server picks", () => {
+    const config = parseConfig({ ...base, tools: ["lasso", "brush"], brush: { size: 30 }, regions: { names: ["hair", "coat"] } });
+    expect(config.tools).toEqual(["lasso", "brush"]);
+    expect(config.brush.size).toBe(30);
+    expect(config.regions).toEqual({ max: 5, names: ["hair", "coat"] });
+    expect(parseConfig({ ...base, regions: {} }).regions).toEqual({ max: 5, names: [] });
+    // One number alone is enough: the rest follows it.
+    expect(parseConfig({ ...base, brush: { max: 5 } }).brush).toEqual({ size: 5, min: 5, max: 5 });
+    expect(parseConfig({ ...base, brush: { min: 400 } }).brush).toEqual({ size: 400, min: 400, max: 400 });
+    expect(parseConfig({ ...base, brush: { size: 300 } }).brush).toEqual({ size: 300, min: 8, max: 300 });
+  });
+
+  it.each([
+    [{ ...base, version: 2 }, /version/],
+    [{ ...base, mode: "paint" }, /mode/],
+    [{ ...base, width: 0 }, /width/],
+    [{ ...base, saveTool: {} }, /saveTool\.name/],
+    [{ ...base, image: undefined }, /image or imageTool/],
+    [{ ...base, tools: ["brush", "spray"] }, /spray/],
+    [{ ...base, tools: ["move"] }, /one that draws/],
+    [{ ...base, brush: { size: 500, max: 100 } }, /min <= size <= max/],
+    [{ ...base, brush: { min: 50, max: 20 } }, /min <= size <= max/],
+    [{ ...base, regions: { max: 9 } }, /regions\.max/],
+    [{ ...base, regions: { names: ["a", "a"] } }, /differ/],
+    [{ ...base, mode: "sketch", regions: {} }, /for a mask/],
+  ])("refuses what it cannot use: %#", (value, pattern) => {
+    expect(() => parseConfig(value)).toThrow(ConfigError);
+    expect(() => parseConfig(value)).toThrow(pattern);
+  });
+
+  it("finds the config in _meta, in structured content, then in JSON text", () => {
+    expect(findConfig({ _meta: { "mcp-canvas": 1 }, structuredContent: { "mcp-canvas": 2 } })).toBe(1);
+    expect(findConfig({ structuredContent: { "mcp-canvas": 2 } })).toBe(2);
+    expect(findConfig({ content: [{ type: "text", text: "not json" }, { type: "text", text: '{"mcp-canvas":3}' }] })).toBe(3);
+    expect(findConfig({ content: [{ type: "text", text: "{}" }] })).toBeUndefined();
   });
 });

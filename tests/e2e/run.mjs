@@ -28,7 +28,8 @@ const browser = await chromium.launch();
 let failures = 0;
 
 async function scenario(name, options, body) {
-  const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, hasTouch: !!options.touch });
+  const viewport = options.narrow ? { width: 390, height: 800 } : { width: 1200, height: 800 };
+  const context = await browser.newContext({ viewport, hasTouch: !!options.touch });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -69,7 +70,7 @@ const near = (actual, expected, slack, what) =>
   assert.ok(Math.abs(actual - expected) <= slack, `${what}: ${actual}, expected about ${expected}`);
 
 await scenario("opens with the picture, shows the brush ring at its size", { toolResult: meta(config()) }, async ({ page, app }) => {
-  await app.locator("#bar").waitFor();
+  await app.locator("#app").waitFor();
   const frame = await box(app);
   near(frame.width, 400, 1, "frame width");
   near(frame.height, 300, 1, "frame height");
@@ -83,7 +84,7 @@ await scenario("opens with the picture, shows the brush ring at its size", { too
 });
 
 await scenario("paints, undoes, redoes, clears, and saves the strokes", { toolResult: meta(config()) }, async ({ page, app }) => {
-  await app.locator("#bar").waitFor();
+  await app.locator("#app").waitFor();
   const frame = await box(app);
   await drag(page, { x: frame.x + 50, y: frame.y + 50 }, { x: frame.x + 150, y: frame.y + 60 });
   const one = await painted(app);
@@ -111,7 +112,7 @@ await scenario("paints, undoes, redoes, clears, and saves the strokes", { toolRe
 });
 
 await scenario("zooms and moves, and strokes stay in canvas pixels", { toolResult: meta(config()) }, async ({ page, app }) => {
-  await app.locator("#bar").waitFor();
+  await app.locator("#app").waitFor();
   const frame = await box(app);
   assert.equal(await app.locator("#zoom-out").isDisabled(), true);
   await app.locator("#zoom-in").click();   // 1.5x about the centre
@@ -139,13 +140,13 @@ await scenario("zooms and moves, and strokes stay in canvas pixels", { toolResul
   await page.keyboard.up("Control");
   assert.equal(await app.locator("#zoom-out").isDisabled(), true, "wheel zoomed all the way out");
   const before = await painted(app);
-  await app.locator("#move").click();
+  await app.locator("[data-tool=move]").click();
   await drag(page, { x: frame.x + 100, y: frame.y + 100 }, { x: frame.x + 150, y: frame.y + 150 });
   assert.equal(await painted(app), before, "the Move tool paints nothing");
 });
 
 await scenario("takes the whole window where the host offers it", { modes: ["inline", "fullscreen"], toolResult: meta(config()) }, async ({ page, app }) => {
-  await app.locator("#bar").waitFor();
+  await app.locator("#app").waitFor();
   assert.equal(await app.locator("#expand").isVisible(), true);
   await app.locator("#expand").click();
   await page.waitForFunction(() => window.mode === "fullscreen");
@@ -165,31 +166,37 @@ await scenario("takes the whole window where the host offers it", { modes: ["inl
 await scenario("fetches the picture with imageTool when _meta is dropped", {
   toolResult: { content: [{ type: "text", text: JSON.stringify({ "mcp-canvas": config({ image: undefined, imageTool: { name: "canvas_image", arguments: { generation_id: "g1" } } }) }) }] },
 }, async ({ page, app }) => {
-  await app.locator("#bar").waitFor();
+  await app.locator("#app").waitFor();
   assert.ok((await page.evaluate(() => window.calls)).includes("tools/call:canvas_image"));
   assert.match(await app.locator("#picture").getAttribute("src"), /^data:image\/png;base64,/);
 });
 
-await scenario("sketch: a blank sheet, a pen, no size slider, its own save tool", {
+await scenario("sketch: a blank sheet, a thin pen, outlined shapes, its own save tool", {
   toolResult: meta({ version: 1, mode: "sketch", width: 640, height: 480, saveTool: { name: "save_sketch", arguments: { sketch_id: "s1" } }, strokesArgument: "lines", labels: { hint: "Draw the pose." } }),
 }, async ({ page, app }) => {
-  await app.locator("#bar").waitFor();
-  assert.equal(await app.locator("#sizing").isHidden(), true);
-  assert.equal(await app.locator("#brush").innerText(), "Pen");
+  await app.locator("#app").waitFor();
+  assert.equal(await app.locator("#tool-name").textContent(), "Pen");
+  assert.equal(await app.locator("#size").inputValue(), "4");
+  assert.equal(await app.locator("[data-tool=lasso]").count(), 0, "a sketch has no lasso");
+  assert.equal(await app.locator("#invert").isHidden(), true);
   assert.equal(await app.locator("#picture").isHidden(), true);
   assert.equal(await app.locator("#status").innerText(), "Draw the pose.");
   await app.locator("#done").click();
   await app.locator("#status", { hasText: "Draw something first." }).waitFor();
   const frame = await box(app);
-  await drag(page, { x: frame.x + 100, y: frame.y + 100 }, { x: frame.x + 200, y: frame.y + 100 });
+  const k = frame.width / 640; // the sheet is shown smaller than its 640 pixels
+  near(frame.width / frame.height, 4 / 3, 0.01, "shape kept");
+  await drag(page, { x: frame.x + 100 * k, y: frame.y + 100 * k }, { x: frame.x + 200 * k, y: frame.y + 100 * k });
+  await app.locator("[data-tool=rect]").click();
+  await drag(page, { x: frame.x + 300 * k, y: frame.y + 200 * k }, { x: frame.x + 400 * k, y: frame.y + 260 * k });
   const saved = await strokesSaved(page, app);
   assert.equal(saved.name, "save_sketch");
   assert.equal(saved.arguments.sketch_id, "s1");
-  assert.match(saved.arguments.lines, /^4:100,100/);
+  assert.match(saved.arguments.lines, /^4:100,100[^;]* 200,100;4:300,200 400,200 400,260 300,260 300,200$/);
 });
 
 await scenario("two fingers pinch and move instead of painting", { touch: true, toolResult: meta(config()) }, async ({ page, app, context }) => {
-  await app.locator("#bar").waitFor();
+  await app.locator("#app").waitFor();
   const frame = await box(app);
   const cdp = await context.newCDPSession(page);
   const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", {
@@ -207,11 +214,213 @@ await scenario("two fingers pinch and move instead of painting", { touch: true, 
   assert.ok((await painted(app)) > 0, "one finger paints");
 });
 
+const tool = (app, id) => app.locator(`[data-tool=${id}]`).click();
+const at = (frame, x, y) => ({ x: frame.x + x, y: frame.y + y });
+
+await scenario("shapes, the lasso, the bucket and invert, with Alt to take paint away", { toolResult: meta(config()) }, async ({ page, app }) => {
+  await app.locator("#app").waitFor();
+  const frame = await box(app);
+  await tool(app, "rect");
+  await drag(page, at(frame, 50, 50), at(frame, 250, 200));
+  const rect = await painted(app);
+  near(rect, 200 * 150, 900, "a rectangle of 200 by 150");
+  await tool(app, "ellipse");
+  await page.keyboard.down("Alt");
+  await drag(page, at(frame, 100, 80), at(frame, 200, 170));
+  await page.keyboard.up("Alt");
+  const holed = await painted(app);
+  near(rect - holed, Math.PI * 50 * 45, 500, "an ellipse taken out of it");
+  await tool(app, "fill");
+  await page.mouse.click(frame.x + 150, frame.y + 125);
+  near(await painted(app), rect, 300, "the bucket fills the hole again");
+  await page.mouse.click(frame.x + 150, frame.y + 125);
+  near(await painted(app), rect, 300, "a second click on paint changes nothing");
+  await tool(app, "lasso");
+  await page.mouse.move(frame.x + 300, frame.y + 220);
+  await page.mouse.down();
+  for (const [x, y] of [[380, 220], [380, 290], [300, 290]]) await page.mouse.move(frame.x + x, frame.y + y, { steps: 5 });
+  await page.mouse.up();
+  const lassoed = await painted(app);
+  near(lassoed - rect, 80 * 70, 500, "the lasso fills what it went around");
+  await app.locator("#invert").click();
+  near(await painted(app), 400 * 300 - lassoed, 1500, "invert marks everything else"); // edge pixels count on both sides
+  await page.keyboard.press("Control+z");
+  const saved = await strokesSaved(page, app);
+  const marks = saved.arguments.strokes.split(";");
+  assert.equal(marks.length, 4);
+  assert.equal(marks[0], "a:50,50 250,50 250,200 50,200");
+  assert.match(marks[1], /^ae:200,125 /);
+  assert.match(marks[2], /^a:\d+,\d+ /);
+  assert.match(marks[3], /^a:300,220 .* 300,290$/);
+});
+
+await scenario("Shift draws a straight line; the right button erases", { toolResult: meta(config()) }, async ({ page, app }) => {
+  await app.locator("#app").waitFor();
+  const frame = await box(app);
+  await page.keyboard.down("Shift");
+  await page.mouse.move(frame.x + 50, frame.y + 50);
+  await page.mouse.down();
+  await page.mouse.move(frame.x + 200, frame.y + 250, { steps: 4 });
+  await page.mouse.move(frame.x + 350, frame.y + 60, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  const line = await painted(app);
+  await page.mouse.move(frame.x + 200, frame.y + 55);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.up({ button: "right" });
+  assert.ok((await painted(app)) < line, "the right button took paint away");
+  const saved = await strokesSaved(page, app);
+  assert.match(saved.arguments.strokes, /^(\d+):50,50 350,60;\1e:200,55$/);
+});
+
+await scenario("regions: add, rename, hide, delete, and one line each when saved", {
+  toolResult: meta(config({ regions: { names: ["hair"], max: 3 } })),
+}, async ({ page, app }) => {
+  await app.locator("#app").waitFor();
+  const frame = await box(app);
+  const names = () => app.locator(".region span").allTextContents();
+  assert.deepEqual(await names(), ["hair"]);
+  assert.equal(await app.locator(".region .bin").count(), 0, "the only region cannot be deleted");
+  await drag(page, at(frame, 60, 60), at(frame, 160, 60));
+  const hair = await painted(app);
+  await app.locator("#add-region").click();
+  await drag(page, at(frame, 60, 200), at(frame, 160, 200));
+  const both = await painted(app);
+  assert.ok(both > hair);
+  // The eraser only reaches the region being painted.
+  await tool(app, "eraser");
+  await drag(page, at(frame, 60, 60), at(frame, 160, 60));
+  assert.equal(await painted(app), both, "the eraser left the other region alone");
+  await page.keyboard.press("Control+z");
+  await app.locator(".region").nth(1).locator("span").dblclick();
+  await page.keyboard.type("coat");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await names(), ["hair", "coat"]);
+  await app.locator(".region").nth(0).locator(".eye").click();
+  assert.equal(await painted(app), both - hair, "a hidden region is not shown");
+  await app.locator(".region").nth(0).locator(".eye").click();
+  await app.locator("#add-region").click();
+  assert.equal(await app.locator("#add-region").isHidden(), true, "no more than regions.max");
+  const saved = await strokesSaved(page, app);
+  assert.match(saved.arguments.strokes, /^hair=\d+:60,60[^\n]* 160,60\ncoat=\d+:60,200[^\n]* 160,200$/);
+  await app.locator(".region").nth(1).locator(".bin").click();
+  assert.deepEqual(await names(), ["hair", "Region 3"]);
+  assert.equal(await painted(app), hair, "its paint went with it");
+  await page.keyboard.press("Control+z");
+  assert.deepEqual(await names(), ["hair", "coat", "Region 3"]);
+});
+
+await scenario("offers only the tools the config picks, with its brush", {
+  toolResult: meta(config({ tools: ["lasso", "brush"], brush: { size: 20, min: 10, max: 30 } })),
+}, async ({ page, app }) => {
+  await app.locator("#app").waitFor();
+  assert.deepEqual(await app.locator("#rail [data-tool]").evaluateAll((all) => all.map((b) => b.dataset.tool)), ["lasso", "brush"]);
+  assert.equal(await app.locator("#tool-name").textContent(), "Lasso", "the first one is selected");
+  await app.locator("#title").click(); // the keys go to the page once it has the focus
+  await page.keyboard.press("b");
+  assert.equal(await app.locator("#tool-name").textContent(), "Brush");
+  assert.equal(await app.locator("#size").inputValue(), "20");
+  await page.keyboard.press("]");
+  assert.equal(await app.locator("#size").inputValue(), "21");
+  await page.keyboard.press("e");
+  assert.equal(await app.locator("#tool-name").textContent(), "Brush", "a key of a tool that is not offered does nothing");
+});
+
+await scenario("the brush and the eraser each keep their size", { toolResult: meta(config()) }, async ({ page, app }) => {
+  await app.locator("#app").waitFor();
+  const frame = await box(app);
+  const size = () => app.locator("#size").inputValue();
+  const set = (value) => app.locator("#size").evaluate((input, v) => { input.value = v; input.dispatchEvent(new Event("input")); }, String(value));
+  const brush = await size();
+  await tool(app, "eraser");
+  assert.equal(await size(), brush, "on a mask the eraser starts as the brush");
+  await set(8);
+  await tool(app, "brush");
+  assert.equal(await size(), brush, "the brush kept its own");
+  await drag(page, at(frame, 50, 50), at(frame, 150, 50));
+  await page.keyboard.down("Alt");
+  await drag(page, at(frame, 100, 50), at(frame, 100, 50));   // Alt erases at the brush's size
+  await page.keyboard.up("Alt");
+  await tool(app, "eraser");
+  assert.equal(await size(), "8");
+  await page.mouse.move(frame.x + 60, frame.y + 200);
+  near((await box(app, "#ring")).width, 8, 1, "the ring is the eraser's");
+  await drag(page, at(frame, 60, 50), at(frame, 60, 50));
+  const saved = await strokesSaved(page, app);
+  assert.equal(saved.arguments.strokes.replace(/:[^;]*/g, ""), `${brush};${brush}e;8e`);
+});
+
+await scenario("on a sketch the eraser starts wide and outlined shapes follow the pen", {
+  toolResult: meta({ version: 1, mode: "sketch", width: 640, height: 480, saveTool: { name: "save_sketch" } }),
+}, async ({ page, app }) => {
+  await app.locator("#app").waitFor();
+  const frame = await box(app);
+  await app.locator("#title").click();
+  await page.keyboard.press("]");
+  assert.equal(await app.locator("#size").inputValue(), "6");
+  await tool(app, "eraser");
+  assert.equal(await app.locator("#size").inputValue(), "24");
+  assert.equal(await app.locator("#size").getAttribute("max"), "160");
+  await tool(app, "ellipse");
+  assert.equal(await app.locator("#size").inputValue(), "6", "a shape shows the pen's size");
+  await drag(page, at(frame, 50, 50), at(frame, 150, 120));
+  const saved = await strokesSaved(page, app);
+  assert.match(saved.arguments.strokes, /^6:/);
+});
+
+await scenario("narrow, as on a phone: every tool and Done stay in reach", { narrow: true, toolResult: meta(config()) }, async ({ page, app }) => {
+  await app.locator("#app").waitFor();
+  for (const selector of ["#done", "#undo", "[data-tool=brush]", "[data-tool=move]", "#size"]) {
+    const place = await box(app, selector);
+    assert.ok(place && place.x >= 0 && place.x + place.width <= 390, `${selector} is inside the window`);
+  }
+  const frame = await box(app);
+  near(frame.width / frame.height, 4 / 3, 0.01, "shape kept");
+  await drag(page, at(frame, 40, 40), at(frame, 120, 60));
+  assert.ok((await painted(app)) > 0);
+});
+
+await scenario("a stroke that runs off the picture is kept within reach and still saves", { toolResult: meta(config()) }, async ({ page, app }) => {
+  await app.locator("#app").waitFor();
+  const frame = await box(app);
+  await drag(page, at(frame, 300, 150), at(frame, 700, 150));   // far past the right edge
+  const saved = await strokesSaved(page, app);
+  const [size, points] = saved.arguments.strokes.split(":");
+  const last = points.split(" ").pop().split(",").map(Number);
+  assert.ok(last[0] <= 400 + Number(size) / 2 + 1, `the stroke ends at the edge: ${last}`);
+  await app.locator("#status", { hasText: "Area saved." }).waitFor();
+});
+
+await scenario("the bucket fills on release, not when a pinch begins; a scribble with the lasso is nothing", { touch: true, toolResult: meta(config()) }, async ({ page, app, context }) => {
+  await app.locator("#app").waitFor();
+  const frame = await box(app);
+  await tool(app, "fill");
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: points.map(([x, y], id) => ({ x: frame.x + x, y: frame.y + y, id })) });
+  await touch("touchStart", [[150, 150]]);
+  await touch("touchStart", [[150, 150], [250, 150]]);
+  await touch("touchMove", [[110, 150], [300, 150]]);
+  await touch("touchEnd", []);
+  assert.equal(await painted(app), 0, "the pinch filled nothing");
+  assert.equal(await app.locator("#undo").isDisabled(), true);
+  await tool(app, "lasso");
+  await touch("touchStart", [[100, 100]]);
+  await touch("touchMove", [[120, 100]]);
+  await touch("touchMove", [[140, 100]]);
+  await touch("touchEnd", []);
+  assert.equal(await app.locator("#undo").isDisabled(), true, "a straight scribble is not an area");
+  await tool(app, "fill");
+  await touch("touchStart", [[150, 150]]);
+  await touch("touchEnd", []);
+  assert.ok((await painted(app)) > 100000, "a tap fills");
+});
+
 await scenario("says what went wrong when the tool failed or sent no config", {
   toolResult: { isError: true, content: [{ type: "text", text: "that image is gone" }] },
 }, async ({ app }) => {
   await app.locator("#status.error", { hasText: "that image is gone" }).waitFor();
-  assert.equal(await app.locator("#bar").isHidden(), true);
+  assert.equal(await app.locator("#app").isHidden(), true);
 });
 
 await browser.close();

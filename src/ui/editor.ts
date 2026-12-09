@@ -1,32 +1,58 @@
-import { type CanvasConfig, findConfig, parseConfig } from "../core/config.js";
+import { type CanvasConfig, findConfig, type InlineImage, parseConfig, type ToolId } from "../core/config.js";
 import { CanvasDocument } from "../core/document.js";
-import { distance, type Point, type Size } from "../core/geometry.js";
-import { encodeStrokes } from "../core/stroke.js";
-import { FIT, panBy, type View, zoomAt } from "../core/viewport.js";
+import { clamp, distance, type Point, type Size } from "../core/geometry.js";
+import { encodeLayers, type Layer, type Mark, MARKS_MAX_CHARS } from "../core/mark.js";
+import { FIT, panBy, settle, type View, zoomAt } from "../core/viewport.js";
 import { type DisplayMode, type Host, payload, type ToolResult } from "../host/host.js";
-import { PanTool } from "../tools/panTool.js";
-import { StrokeTool } from "../tools/strokeTool.js";
-import type { PointerPlace, Tool, ToolContext } from "../tools/tool.js";
+import type { Modifiers, PointerPlace, SizedTool, Tool, ToolContext } from "../tools/tool.js";
+import { toolbox, type ToolEntry } from "../tools/toolbox.js";
+import { Outline } from "../view/outline.js";
 import { Renderer } from "../view/renderer.js";
 import type { Dom } from "./dom.js";
+import { icon, type IconName } from "./icons.js";
+import { RegionList } from "./regions.js";
 
-const MASK_COLOR = "#ff2d55";
-const PEN_COLOR = "#111";
+/** One colour per region. A canvas without regions is painted in the first. */
+const PALETTE = ["#ff4d6d", "#3fb7ff", "#7be07b", "#c48bff", "#ffd23f", "#ff9f43"] as const;
+const INK = "#111";
 const ZOOM_STEP = 1.5;
+/** Room around the picture in the stage, and the tallest the picture is shown in the chat. */
+const MARGIN = 12;
+const INLINE_HEIGHT = 560;
+
+const TIPS: Partial<Record<ToolId, string>> = {
+  rect: "Drag from corner to corner. Shift keeps it square.",
+  ellipse: "Drag from corner to corner. Shift keeps it round.",
+  lasso: "Go around the area and let go.",
+  fill: "Click inside an outline to fill it.",
+  move: "Drag the picture. Space does the same with any tool.",
+};
 
 /** The editor: it joins the document, the tools, the view and the host. */
 export class Editor {
   private readonly document = new CanvasDocument();
-  private readonly brush = new StrokeTool("brush", false);
-  private readonly eraser = new StrokeTool("eraser", true);
-  private readonly mover = new PanTool();
   private readonly context: ToolContext;
+  private readonly regionList: RegionList;
 
   private config: CanvasConfig | null = null;
+  /** A tool result is being opened: a chat program may send it more than once. */
+  private opening = false;
   private renderer: Renderer | null = null;
-  private selected: Tool = this.brush;
-  /** The tool the pointer that is down belongs to, and that pointer. */
-  private active: { tool: Tool; pointer: number } | null = null;
+  private outline: Outline | null = null;
+  private tools: ToolEntry[] = [];
+  private mover: ToolEntry | null = null;
+  private selected: ToolEntry | null = null;
+  /** The brush and the eraser each keep a size, and the range their slider goes over. */
+  private readonly sizes: Record<SizedTool, { size: number; min: number; max: number }> = {
+    brush: { size: 1, min: 1, max: 1 },
+    eraser: { size: 1, min: 1, max: 1 },
+  };
+  /** The layer being painted, and the ones hidden while the user works. */
+  private layerId = 0;
+  private readonly hidden = new Set<number>();
+  /** The tool the pointer that is down belongs to, that pointer, and whether it erases. */
+  private active: { tool: Tool; pointer: number; erase: boolean } | null = null;
+  private draft: Mark | null = null;
   private readonly touches = new Map<number, Point>();
   private pinch: { distance: number; middle: Point } | null = null;
   private view: View = FIT;
@@ -40,12 +66,35 @@ export class Editor {
     private readonly host: Host,
     private readonly dom: Dom,
   ) {
+    const editor = this;
     this.context = {
-      brushSize: (erase) => this.brushSize(erase),
-      segment: (from, to, size, erase) => this.renderer?.segment(from, to, size, erase),
-      commit: (stroke) => this.document.add(stroke),
+      get bounds(): Size {
+        return { width: editor.dom.paint.width, height: editor.dom.paint.height };
+      },
+      get outlines(): boolean {
+        return editor.config?.mode === "sketch";
+      },
+      brushSize: (of) => this.sizes[of].size,
+      draft: (mark) => {
+        this.draft = mark;
+        this.paint();
+      },
+      commit: (mark) => this.document.add(this.layerId, mark),
+      painted: () => this.painted(),
       pan: (dx, dy) => this.show(panBy(this.view, dx, dy, this.frameSize())),
     };
+    this.regionList = new RegionList(dom.regions, {
+      select: (id) => {
+        this.layerId = id;
+        this.chrome();
+      },
+      toggle: (id) => {
+        if (!this.hidden.delete(id)) this.hidden.add(id);
+        this.refresh();
+      },
+      remove: (id) => this.document.removeLayer(id),
+      rename: (id, name) => this.document.renameLayer(id, name),
+    });
     this.document.subscribe(() => this.refresh());
   }
 
@@ -59,14 +108,15 @@ export class Editor {
       this.dom.expand.hidden = !info.availableDisplayModes.includes("fullscreen");
       this.shown(info.displayMode);
     } catch (error) {
-      this.say(`This chat program did not answer: ${message(error)}`, true);
+      this.say(`This chat program did not answer: ${message(error)}`, "error");
     }
   }
 
   // ---- Opening -----------------------------------------------------------------
 
   private async open(result: ToolResult): Promise<void> {
-    if (this.config) return;
+    if (this.config || this.opening) return;
+    this.opening = true;
     try {
       const found = findConfig(result);
       if (found === undefined) {
@@ -74,49 +124,100 @@ export class Editor {
         throw new Error("the tool sent no canvas config");
       }
       const config = parseConfig(found);
-      this.config = config;
       const { dom } = this;
-      dom.paint.width = config.width;
-      dom.paint.height = config.height;
-      dom.frame.style.setProperty("--ratio", String(config.width / config.height));
-      dom.frame.style.setProperty("--natural-width", `${config.width}px`);
-      this.renderer = new Renderer(dom.paint, config.mode === "sketch" ? PEN_COLOR : MASK_COLOR);
-      if (config.mode === "sketch") {
-        dom.frame.classList.add("sheet");
-        dom.picture.hidden = true;
-        dom.sizing.hidden = true;
-        dom.brush.textContent = "Pen";
-      } else {
-        // The brush is sized against the picture, so it is as easy to use on a phone,
-        // where the picture is shown small, as on a large screen.
-        dom.size.min = String(Math.round(config.width / 80));
-        dom.size.max = String(Math.round(config.width / 3));
-        dom.size.value = String(Math.round(config.width / 12));
-        await this.loadPicture(config);
-      }
-      dom.frame.hidden = false;
-      dom.bar.hidden = false;
+      const sketch = config.mode === "sketch";
+      dom.paint.width = dom.ants.width = config.width;
+      dom.paint.height = dom.ants.height = config.height;
+      this.renderer = new Renderer(dom.paint);
+      this.outline = sketch ? null : new Outline(dom.ants, dom.paint);
+      this.build(config);
+      const picture = await this.picture(config);
+      if (!sketch && !picture) throw new Error("no image came");
+      this.config = config;
+      if (picture) await this.setPicture(picture);
+      else dom.picture.hidden = true;
+      document.body.classList.toggle("sheet", sketch);
+      dom.frame.classList.toggle("sheet", sketch);
+      dom.title.textContent = sketch ? "Sketch" : "Mark the area";
+      dom.dimensions.textContent = `${config.width} × ${config.height} px`;
+      for (const element of [dom.invert, dom.compare, dom.overlayRow, dom.coverage, dom.ants]) element.hidden = sketch;
+      dom.viewPanel.hidden = sketch && !picture; // nothing to adjust on a bare sheet
+      dom.regionsPanel.hidden = !config.regions;
+      const names = config.regions ? (config.regions.names.length ? config.regions.names : ["Region 1"]) : [""];
+      this.document.reset(names.map((name, color) => ({ name, color })));
+      this.layerId = this.document.layers[0]?.id ?? 0;
+      dom.stage.append(dom.status);
+      dom.app.hidden = false;
+      this.layout();
       this.refresh();
-      this.say(config.labels.hint ?? (config.mode === "sketch"
+      this.say(config.labels.hint ?? (sketch
         ? "Draw what the image should follow, then press Done."
-        : "Paint over the area to change, then press Done."));
+        : "Paint over the area to change, then press Done."), "hint");
     } catch (error) {
       this.config = null;
-      this.say(`Could not open the canvas: ${message(error)}`, true);
+      this.say(`Could not open the canvas: ${message(error)}`, "error");
     }
+    this.opening = false;
   }
 
-  private async loadPicture(config: CanvasConfig): Promise<void> {
-    let image = config.image;
-    if (!image && config.imageTool) {
-      const result = await this.host.callTool(config.imageTool.name, config.imageTool.arguments);
-      payload(result);
-      const block = result.content?.find((c) => c.type === "image");
-      if (block?.data && block.mimeType) image = { mimeType: block.mimeType, data: block.data };
-    }
-    if (!image) throw new Error("no image came");
-    this.dom.picture.src = `data:${image.mimeType};base64,${image.data}`;
-    await this.dom.picture.decode();
+  /** The buttons and the sliders this config asks for. */
+  private build(config: CanvasConfig): void {
+    const { dom } = this;
+    const all = toolbox(config.mode);
+    this.tools = config.tools.map((id) => all[id]);
+    this.mover = all.move;
+    this.selected = this.tools.find((entry) => entry.id !== "move") ?? this.tools[0] ?? null;
+    const group = (id: ToolId): number => (id === "brush" || id === "eraser" ? 0 : id === "move" ? 2 : 1);
+    dom.rail.innerHTML = this.tools.map((entry, index) => {
+      const earlier = this.tools[index - 1];
+      const rule = earlier && group(earlier.id) !== group(entry.id) ? "<hr>" : "";
+      return `${rule}<button class="icon" data-tool="${entry.id}" aria-pressed="false" aria-label="${entry.label}" `
+        + `data-tip="${entry.label} · ${entry.key.toUpperCase()}">${icon(entry.id)}</button>`;
+    }).join("");
+    const icons: [HTMLElement, IconName][] = [
+      [dom.undo, "undo"], [dom.redo, "redo"], [dom.clear, "bin"], [dom.invert, "invert"], [dom.compare, "eye"],
+      [dom.zoomOut, "minus"], [dom.zoomIn, "plus"], [dom.expand, "expand"],
+    ];
+    for (const [element, name] of icons) element.innerHTML = icon(name);
+    this.sizes.brush = { ...config.brush };
+    // On a mask the eraser starts as the brush. On a sketch the pen is thin, so its
+    // eraser starts several times wider and can go wider still.
+    const wider = config.mode === "sketch" ? 4 : 1;
+    const max = config.brush.max * wider;
+    this.sizes.eraser = { min: config.brush.min, max, size: Math.min(max, config.brush.size * (wider > 1 ? 6 : 1)) };
+  }
+
+  /** The picture to paint over or to trace: sent with the config, or fetched with a tool. */
+  private async picture(config: CanvasConfig): Promise<InlineImage | null> {
+    if (config.image) return config.image;
+    if (!config.imageTool) return null;
+    const result = await this.host.callTool(config.imageTool.name, config.imageTool.arguments);
+    payload(result);
+    const block = result.content?.find((c) => c.type === "image");
+    return block?.data && block.mimeType ? { mimeType: block.mimeType, data: block.data } : null;
+  }
+
+  private async setPicture(source: InlineImage | string): Promise<void> {
+    const { dom } = this;
+    dom.picture.src = typeof source === "string" ? source : `data:${source.mimeType};base64,${source.data}`;
+    await dom.picture.decode();
+    dom.picture.hidden = false;
+    dom.referenceRow.hidden = this.config?.mode !== "sketch";
+    if (this.config?.mode === "sketch") dom.viewPanel.hidden = false;
+  }
+
+  /** A picture pasted or dropped on a sketch goes under the sheet, to trace over. */
+  private trace(files: FileList | undefined | null): boolean {
+    const file = [...(files ?? [])].find((candidate) => candidate.type.startsWith("image/"));
+    if (!file || this.config?.mode !== "sketch") return false;
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      if (typeof reader.result === "string") {
+        this.setPicture(reader.result).catch((error: unknown) => this.say(`Could not show that picture: ${message(error)}`, "error"));
+      }
+    });
+    reader.readAsDataURL(file);
+    return true;
   }
 
   // ---- Saving ------------------------------------------------------------------
@@ -125,21 +226,26 @@ export class Editor {
     const config = this.config;
     if (!config) return;
     if (this.document.isEmpty) {
-      this.say(config.mode === "sketch" ? "Draw something first." : "Paint an area first.");
+      this.say(config.mode === "sketch" ? "Draw something first." : "Paint an area first.", "note");
+      return;
+    }
+    const marks = encodeLayers(this.document.layers, config.regions !== undefined);
+    if (marks.length > MARKS_MAX_CHARS) {
+      this.say("There is too much drawn to save. Undo some of it, or clear and paint with fewer strokes.", "error");
       return;
     }
     this.dom.done.disabled = true;
-    this.say("Saving…");
+    this.say("Saving…", "note");
     try {
       const answer = payload(await this.host.callTool(config.saveTool.name, {
         ...config.saveTool.arguments,
-        [config.strokesArgument]: encodeStrokes(this.document.strokes),
+        [config.strokesArgument]: marks,
       }));
       if (typeof answer["error"] === "string") throw new Error(answer["error"]);
       const told = typeof answer["message"] === "string" ? answer["message"] : undefined;
-      this.say(told ?? config.labels.saved ?? "Saved. Now say in the chat what to do with it.");
+      this.say(told ?? config.labels.saved ?? "Saved. Now say in the chat what to do with it.", "note");
     } catch (error) {
-      this.say(`Could not save: ${message(error)}`, true);
+      this.say(`Could not save: ${message(error)}`, "error");
     }
     this.dom.done.disabled = false;
   }
@@ -148,20 +254,50 @@ export class Editor {
 
   private listen(): void {
     const { dom } = this;
-    dom.brush.addEventListener("click", () => this.select(this.brush));
-    dom.eraser.addEventListener("click", () => this.select(this.eraser));
-    dom.move.addEventListener("click", () => this.select(this.mover));
+    dom.rail.addEventListener("click", (event) => {
+      const id = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-tool]")?.dataset["tool"] : undefined;
+      const entry = this.tools.find((candidate) => candidate.id === id);
+      if (entry) this.select(entry);
+    });
     dom.undo.addEventListener("click", () => this.document.undo());
     dom.redo.addEventListener("click", () => this.document.redo());
     dom.clear.addEventListener("click", () => this.document.clear());
+    dom.invert.addEventListener("click", () => this.document.add(this.layerId, { kind: "invert" }));
     dom.done.addEventListener("click", () => void this.save());
     dom.zoomIn.addEventListener("click", () => this.zoom(ZOOM_STEP));
     dom.zoomOut.addEventListener("click", () => this.zoom(1 / ZOOM_STEP));
+    dom.zoomLevel.addEventListener("click", (event) => {
+      event.stopPropagation();
+      dom.zoomMenu.hidden = !dom.zoomMenu.hidden;
+    });
+    dom.zoomMenu.addEventListener("click", (event) => {
+      const level = event.target instanceof HTMLElement ? Number(event.target.dataset["zoom"]) : NaN;
+      if (level) this.zoom(level / this.view.scale);
+    });
+    window.addEventListener("click", () => {
+      dom.zoomMenu.hidden = true;
+    });
     dom.expand.addEventListener("click", () => void this.toggleFull());
+    dom.compare.addEventListener("pointerdown", () => document.body.classList.add("peek"));
+    for (const type of ["pointerup", "pointerleave", "pointercancel"] as const) {
+      dom.compare.addEventListener(type, () => document.body.classList.remove("peek"));
+    }
     dom.size.addEventListener("input", () => {
+      const of = this.selected?.size;
+      if (of) this.sizes[of].size = Number(dom.size.value);
+      this.chrome();
       this.ringAt(null);
       this.ringTimer = window.setTimeout(() => this.hideRing(), 900);
     });
+    dom.overlay.addEventListener("input", () => {
+      dom.frame.style.setProperty("--overlay", String(Number(dom.overlay.value) / 100));
+      dom.overlayValue.textContent = dom.overlay.value;
+    });
+    dom.reference.addEventListener("input", () => {
+      dom.frame.style.setProperty("--reference", String(Number(dom.reference.value) / 100));
+      dom.referenceValue.textContent = dom.reference.value;
+    });
+    dom.addRegion.addEventListener("click", () => this.addRegion());
 
     dom.frame.addEventListener("pointerdown", (event) => this.pointerDown(event));
     dom.frame.addEventListener("pointermove", (event) => this.pointerMove(event));
@@ -175,11 +311,20 @@ export class Editor {
       this.hovering = false;
       if (!this.active) this.hideRing();
     });
+    dom.frame.addEventListener("contextmenu", (event) => event.preventDefault()); // the right button erases
     dom.frame.addEventListener("wheel", (event) => {
       if (!event.ctrlKey && !event.metaKey) return; // a plain wheel scrolls the chat
       event.preventDefault();
       this.show(zoomAt(this.view, event.deltaY < 0 ? 1.2 : 1 / 1.2, this.place(event).frame, this.frameSize()));
     }, { passive: false });
+    dom.frame.addEventListener("dragover", (event) => event.preventDefault());
+    dom.frame.addEventListener("drop", (event) => {
+      event.preventDefault();
+      this.trace(event.dataTransfer?.files);
+    });
+    window.addEventListener("paste", (event) => {
+      if (this.trace(event.clipboardData?.files)) event.preventDefault();
+    });
 
     window.addEventListener("keydown", (event) => this.key(event));
     window.addEventListener("keyup", (event) => {
@@ -190,20 +335,21 @@ export class Editor {
     window.addEventListener("blur", () => this.setSpace(false));
 
     new ResizeObserver(() => {
+      this.layout();
       this.host.notifySize({
         width: Math.ceil(document.documentElement.scrollWidth),
         height: Math.ceil(document.documentElement.scrollHeight),
       });
-      this.show(this.view);
     }).observe(document.body);
   }
 
-  private select(tool: Tool): void {
-    this.selected = tool;
-    this.refresh();
+  private select(entry: ToolEntry): void {
+    this.selected = entry;
+    this.chrome();
   }
 
   private key(event: KeyboardEvent): void {
+    if (event.target instanceof HTMLInputElement && event.target.type !== "range") return; // a name being typed
     const command = event.ctrlKey || event.metaKey;
     const letter = event.key.toLowerCase();
     if (command && letter === "z") {
@@ -213,43 +359,133 @@ export class Editor {
     } else if (command && letter === "y") {
       event.preventDefault();
       this.document.redo();
+    } else if (command) {
+      return;
     } else if (event.code === "Space" && this.hovering) {
       event.preventDefault(); // not a press of whichever button has the focus
       this.setSpace(true);
-    } else if ((event.key === "[" || event.key === "]") && !this.dom.sizing.hidden) {
-      const step = Math.max(1, Math.round(Number(this.dom.size.max) / 20));
-      this.dom.size.value = String(Number(this.dom.size.value) + (event.key === "]" ? step : -step));
-      this.dom.size.dispatchEvent(new Event("input"));
+    } else if (event.key === "Alt" && this.hovering) {
+      event.preventDefault(); // the browser would move the focus to its menu
+    } else if (event.key === "[" || event.key === "]") {
+      const { size } = this.dom;
+      if (!this.selected?.size) return;
+      const step = Math.max(1, Math.round((Number(size.max) - Number(size.min)) / 20));
+      size.value = String(Number(size.value) + (event.key === "]" ? step : -step));
+      size.dispatchEvent(new Event("input"));
+    } else if (!event.altKey) {
+      const entry = this.tools.find((candidate) => candidate.key === letter);
+      if (entry) this.select(entry);
     }
   }
 
   private setSpace(held: boolean): void {
     this.spaceHeld = held;
-    this.dom.frame.classList.toggle("moving", held || this.selected === this.mover);
+    this.dom.frame.classList.toggle("moving", held || this.selected?.tool.cursor === "grab");
     if (held) this.hideRing();
   }
 
-  private brushSize(erase: boolean): number {
-    const config = this.config;
-    if (config?.mode === "sketch") {
-      // A thin pen, and an eraser a few times wider.
-      return Math.max(2, Math.round(config.width / 160)) * (erase ? 6 : 1);
-    }
-    return Number(this.dom.size.value);
+  private colorOf = (layer: Layer): string =>
+    this.config?.mode === "sketch" ? INK : (PALETTE[layer.color % PALETTE.length] as string);
+
+  private layer(): Layer | undefined {
+    return this.document.layers.find((layer) => layer.id === this.layerId);
   }
 
-  /** Buttons and the paint follow the document and the selected tool. */
+  private painted(): (index: number) => boolean {
+    const layer = this.layer();
+    if (!layer || !this.renderer) return () => false;
+    const { data } = this.renderer.pixels(layer, this.colorOf(layer));
+    return (index) => (data[index * 4 + 3] as number) >= 128;
+  }
+
+  private addRegion(): void {
+    const layers = this.document.layers;
+    const max = this.config?.regions?.max ?? 1;
+    if (layers.length >= max) return;
+    const color = PALETTE.findIndex((_, index) => !layers.some((layer) => layer.color === index));
+    let number = layers.length + 1;
+    while (layers.some((layer) => layer.name === `Region ${number}`)) number++;
+    this.layerId = this.document.addLayer(`Region ${number}`, Math.max(0, color));
+    this.chrome();
+  }
+
+  /** The paint canvas follows the document and the mark in progress. */
+  private paint(): void {
+    this.renderer?.render(
+      this.document.layers, this.colorOf, this.hidden,
+      this.draft ? { layer: this.layerId, mark: this.draft } : null,
+    );
+  }
+
+  /** Everything that follows the document: the paint, its outline, the buttons. */
   private refresh(): void {
     const { dom } = this;
-    this.renderer?.redraw(this.document.strokes);
+    const layers = this.document.layers;
+    if (!layers.some((layer) => layer.id === this.layerId)) this.layerId = layers[layers.length - 1]?.id ?? 0;
+    for (const id of this.hidden) if (!layers.some((layer) => layer.id === id)) this.hidden.delete(id);
+    this.paint();
+    this.trim();
     dom.undo.disabled = !this.document.canUndo;
     dom.redo.disabled = !this.document.canRedo;
     dom.clear.disabled = this.document.isEmpty;
-    dom.brush.setAttribute("aria-pressed", String(this.selected === this.brush));
-    dom.eraser.setAttribute("aria-pressed", String(this.selected === this.eraser));
-    dom.move.setAttribute("aria-pressed", String(this.selected === this.mover));
-    dom.frame.classList.toggle("moving", this.spaceHeld || this.selected === this.mover);
+    if (!this.document.isEmpty && !dom.status.classList.contains("error")) dom.status.classList.add("quiet");
+    this.chrome();
+  }
+
+  /** The line around the paint, and how much of the picture is marked. */
+  private trim(): void {
+    const config = this.config;
+    if (!config || !this.outline) return;
+    const nothing = this.document.layers.every((layer) => layer.marks.length === 0 || this.hidden.has(layer.id));
+    const shown = this.frameSize().width * this.view.scale;
+    this.outline.update(nothing, shown > 0 ? config.width / shown : 1);
+    // Counted on a small copy: near enough for a percentage, and quick.
+    const small = document.createElement("canvas");
+    small.width = 96;
+    small.height = Math.max(1, Math.round((96 * config.height) / config.width));
+    const ctx = small.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(this.dom.paint, 0, 0, small.width, small.height);
+    const { data } = ctx.getImageData(0, 0, small.width, small.height);
+    let marked = 0;
+    for (let index = 3; index < data.length; index += 4) if ((data[index] as number) >= 128) marked++;
+    const share = (100 * marked) / (small.width * small.height);
+    this.dom.coverage.textContent = `${share > 0 && share < 1 ? "<1" : Math.round(share)}% marked`;
+  }
+
+  /** Buttons and panels that follow the selected tool, the layer and the view. */
+  private chrome(): void {
+    const { dom } = this;
+    const entry = this.selected;
+    for (const button of dom.rail.querySelectorAll<HTMLElement>("[data-tool]")) {
+      button.setAttribute("aria-pressed", String(button.dataset["tool"] === entry?.id));
+    }
+    dom.toolName.textContent = entry?.label ?? "";
+    dom.toolTip.textContent = (entry && TIPS[entry.id]) ?? "";
+    const sized = entry?.size ? this.sizes[entry.size] : null;
+    dom.sizing.hidden = dom.preview.hidden = !sized;
+    if (sized) {
+      dom.size.min = String(sized.min);
+      dom.size.max = String(sized.max);
+      dom.size.value = dom.sizeValue.textContent = String(sized.size);
+    }
+    const layer = this.layer();
+    dom.dot.style.background = layer ? this.colorOf(layer) : INK;
+    dom.dot.style.opacity = entry?.tool.erases ? "0.35" : "1";
+    dom.frame.classList.toggle("moving", this.spaceHeld || entry?.tool.cursor === "grab");
+    this.scaled();
+    this.regionList.show(this.document.layers, this.layerId, this.hidden, this.colorOf);
+    dom.addRegion.hidden = this.document.layers.length >= (this.config?.regions?.max ?? 1);
+  }
+
+  /** What follows the size the picture is shown at: the zoom level and the brush's preview. */
+  private scaled(): void {
+    const { dom } = this;
+    const of = this.selected?.size;
+    const across = clamp((of ? this.sizes[of].size : 1) * this.perScreen(), 3, 68);
+    dom.dot.style.width = dom.dot.style.height = `${across}px`;
     dom.zoomOut.disabled = this.view.scale <= 1;
+    dom.zoomLevel.textContent = `${Math.round(this.view.scale * 100)}%`;
   }
 
   // ---- Pointers ----------------------------------------------------------------
@@ -269,11 +505,13 @@ export class Editor {
       }
       if (this.touches.size > 2) return;
     }
-    if (this.active) return;
-    const tool = this.spaceHeld || event.button === 1 ? this.mover : this.selected;
+    if (this.active || !this.selected || !this.mover) return;
+    const tool = this.spaceHeld || event.button === 1 ? this.mover.tool : this.selected.tool;
+    const erase = event.altKey || event.button === 2;
+    if (tool.cursor !== "grab" && this.hidden.delete(this.layerId)) this.refresh(); // paint where it shows
     this.dom.frame.setPointerCapture(event.pointerId);
-    this.active = { tool, pointer: event.pointerId };
-    tool.down(place, this.context);
+    this.active = { tool, pointer: event.pointerId, erase };
+    tool.down(place, this.held(event), this.context);
     this.ring(tool, place);
   }
 
@@ -292,10 +530,10 @@ export class Editor {
     }
     if (this.active?.pointer === event.pointerId) {
       event.preventDefault();
-      this.active.tool.move(place, this.context);
+      this.active.tool.move(place, this.held(event), this.context);
       this.ring(this.active.tool, place);
-    } else if (!this.active && event.pointerType !== "touch") {
-      this.ring(this.spaceHeld ? this.mover : this.selected, place);
+    } else if (!this.active && event.pointerType !== "touch" && this.selected && this.mover) {
+      this.ring(this.spaceHeld ? this.mover.tool : this.selected.tool, place);
     }
   }
 
@@ -311,7 +549,10 @@ export class Editor {
     if (!active) return;
     this.active = null;
     active.tool.up(this.context, cancelled);
-    if (cancelled) this.renderer?.redraw(this.document.strokes);
+  }
+
+  private held(event: PointerEvent): Modifiers {
+    return { erase: this.active?.erase ?? false, straight: event.shiftKey };
   }
 
   /** The two fingers on the frame: how far apart, and the point between them. */
@@ -338,7 +579,31 @@ export class Editor {
     return { width: box.width, height: box.height };
   }
 
-  // ---- View: zoom, the ring, the whole window ------------------------------------
+  /** How many screen pixels one canvas pixel takes, zoom included. */
+  private perScreen(): number {
+    const width = this.dom.paint.width;
+    return width > 0 ? (this.frameSize().width / width) * this.view.scale : 1;
+  }
+
+  // ---- View: size, zoom, the ring, the whole window ------------------------------
+
+  /** Sizes the picture to its stage: as wide as there is room, never taller than fits. */
+  private layout(): void {
+    const config = this.config;
+    if (!config) return;
+    const { stage, frame } = this.dom;
+    const full = this.mode === "fullscreen";
+    if (full) stage.style.minHeight = "";
+    const width = Math.max(40, stage.clientWidth - MARGIN * 2);
+    const height = full ? Math.max(40, stage.clientHeight - MARGIN * 2) : INLINE_HEIGHT;
+    // In the chat the picture is not blown up past its own size; with the window to itself it is.
+    const scale = Math.min(width / config.width, height / config.height, full ? Infinity : 1);
+    frame.style.width = `${config.width * scale}px`;
+    frame.style.height = `${config.height * scale}px`;
+    // At least as tall as the picture; taller when the panel beside it is.
+    if (!full) stage.style.minHeight = `${Math.ceil(config.height * scale) + MARGIN * 2}px`;
+    this.show(settle(this.view, this.frameSize()));
+  }
 
   private zoom(factor: number): void {
     const frame = this.frameSize();
@@ -346,21 +611,25 @@ export class Editor {
   }
 
   private show(view: View): void {
+    const zoomed = view.scale !== this.view.scale;
     this.view = view;
     this.dom.world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-    this.dom.zoomOut.disabled = view.scale <= 1;
+    this.scaled();
+    if (zoomed) this.trim();
   }
 
   private ring(tool: Tool, place: PointerPlace): void {
-    if (tool.ring === "none") this.hideRing();
-    else this.ringAt(place.frame, tool.ring === "erase");
+    if (tool.cursor !== "ring") this.hideRing();
+    else this.ringAt(place.frame, tool.erases ? "eraser" : "brush");
+    this.dom.frame.classList.toggle("moving", tool.cursor === "grab");
   }
 
   /** `at` is a place in the frame; without one the ring sits in the middle. */
-  private ringAt(at: Point | null, erase = this.selected === this.eraser): void {
+  private ringAt(at: Point | null, of: SizedTool = this.selected?.size ?? "brush"): void {
     window.clearTimeout(this.ringTimer);
+    if (this.selected?.tool.cursor !== "ring" && at === null) return;
     const frame = this.frameSize();
-    const across = Math.max(4, this.brushSize(erase) * (frame.width / this.dom.paint.width) * this.view.scale);
+    const across = Math.max(4, this.sizes[of].size * this.perScreen());
     const centre = at ?? { x: frame.width / 2, y: frame.height / 2 };
     const { ring } = this.dom;
     ring.style.width = ring.style.height = `${across}px`;
@@ -379,7 +648,7 @@ export class Editor {
     try {
       this.shown(await this.host.requestDisplayMode(this.mode === "fullscreen" ? "inline" : "fullscreen"));
     } catch (error) {
-      this.say(`Could not change the size: ${message(error)}`, true);
+      this.say(`Could not change the size: ${message(error)}`, "error");
     }
   }
 
@@ -387,11 +656,13 @@ export class Editor {
     this.mode = mode;
     document.body.classList.toggle("full", mode === "fullscreen");
     this.dom.expand.setAttribute("aria-pressed", String(mode === "fullscreen"));
+    this.layout();
   }
 
-  private say(text: string, isError = false): void {
+  /** `hint` gives way to the first mark; an `error` stays until something else is said. */
+  private say(text: string, kind: "hint" | "note" | "error"): void {
     this.dom.status.textContent = text;
-    this.dom.status.className = isError ? "error" : "";
+    this.dom.status.className = kind === "error" ? "error" : "";
   }
 }
 

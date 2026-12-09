@@ -3,34 +3,73 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark" />
     <title>Canvas</title>
     <link rel="stylesheet" href="./src/ui/style.css" />
   </head>
   <body>
-    <div id="bar" hidden>
-      <button id="brush" aria-pressed="true">Brush</button>
-      <button id="eraser" aria-pressed="false">Eraser</button>
-      <button id="move" aria-pressed="false" title="Drag the picture (or hold Space)">Move</button>
-      <label id="sizing">Size <input id="size" type="range" /></label>
-      <span class="group">
-        <button id="undo" title="Ctrl+Z">Undo</button>
-        <button id="redo" title="Ctrl+Shift+Z">Redo</button>
-        <button id="clear">Clear</button>
-      </span>
-      <span class="group">
-        <button id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
-        <button id="zoom-in" title="Zoom in (or Ctrl + wheel)" aria-label="Zoom in">+</button>
-        <button id="expand" aria-pressed="false" hidden>Full window</button>
-      </span>
-      <button id="done" class="primary">Done</button>
-    </div>
-    <div id="frame" hidden>
-      <div id="world">
-        <img id="picture" alt="The image to mark" draggable="false" />
-        <canvas id="paint"></canvas>
-      </div>
-      <div id="ring" hidden></div>
+    <div id="app" hidden>
+      <header id="top">
+        <strong id="title"></strong>
+        <span class="rule"></span>
+        <button id="undo" class="icon" data-tip="Undo · Ctrl+Z" aria-label="Undo"></button>
+        <button id="redo" class="icon" data-tip="Redo · Ctrl+Shift+Z" aria-label="Redo"></button>
+        <button id="clear" class="icon" data-tip="Clear all" aria-label="Clear all"></button>
+        <button id="invert" class="icon" data-tip="Invert: mark everything else" aria-label="Invert"></button>
+        <span class="gap"></span>
+        <button id="compare" class="icon wide-only" data-tip="Hold to see the original" aria-label="Hold to see the original"></button>
+        <span id="zoom" class="wide-only">
+          <button id="zoom-out" class="icon" data-tip="Zoom out" aria-label="Zoom out"></button>
+          <button id="zoom-level" data-tip="Zoom" aria-haspopup="menu">100%</button>
+          <button id="zoom-in" class="icon" data-tip="Zoom in · Ctrl+wheel" aria-label="Zoom in"></button>
+          <span id="zoom-menu" role="menu" hidden>
+            <button role="menuitem" data-zoom="1">Fit</button>
+            <button role="menuitem" data-zoom="2">200%</button>
+            <button role="menuitem" data-zoom="4">400%</button>
+          </span>
+        </span>
+        <button id="expand" class="icon" data-tip="Full window" aria-label="Full window" aria-pressed="false" hidden></button>
+        <button id="done">Done</button>
+      </header>
+      <nav id="rail" aria-label="Tools"></nav>
+      <main id="stage">
+        <div id="frame">
+          <div id="world">
+            <img id="picture" alt="" draggable="false" />
+            <canvas id="paint"></canvas>
+            <canvas id="ants"></canvas>
+          </div>
+          <div id="ring" hidden></div>
+        </div>
+      </main>
+      <aside id="side">
+        <section id="tool-panel">
+          <h3 id="tool-name"></h3>
+          <div id="preview"><i id="dot"></i></div>
+          <label class="row" id="sizing"><span>Size</span><input id="size" type="range" /><output id="size-value"></output></label>
+          <p id="tool-tip"></p>
+        </section>
+        <section id="regions-panel" hidden>
+          <h3>Regions</h3>
+          <div id="regions"></div>
+          <button id="add-region">+ New region</button>
+        </section>
+        <section id="view-panel" class="wide-only">
+          <h3>View</h3>
+          <label class="row" id="overlay-row"><span>Overlay</span><input id="overlay" type="range" min="15" max="90" value="55" /><output id="overlay-value">55</output></label>
+          <label class="row" id="reference-row" hidden><span>Reference</span><input id="reference" type="range" min="0" max="100" value="35" /><output id="reference-value">35</output></label>
+        </section>
+      </aside>
+      <footer id="foot">
+        <span id="dimensions"></span>
+        <span><kbd>[</kbd> <kbd>]</kbd> size</span>
+        <span><kbd>Shift</kbd> straight</span>
+        <span><kbd>Alt</kbd> erase</span>
+        <span><kbd>Space</kbd> move</span>
+        <span><kbd>Ctrl</kbd>+wheel zoom</span>
+        <span class="gap"></span>
+        <span id="coverage"></span>
+      </footer>
     </div>
     <div id="status" role="status">Loading…</div>
     <script type="module" src="./src/main.ts"></script>

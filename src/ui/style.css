@@ -1,39 +1,132 @@
+:root { --bg: #151517; --panel: #1e1f22; --raised: #26282c; --line: #34363b; --text: #e8e9ec; --dim: #9a9da6;
+        --accent: #ffb224; --accent-ink: #1a1300; --error: #ff7b72;
+        font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); }
+* { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: transparent; }
 [hidden] { display: none !important; }
-body { font: 14px/1.4 var(--font-sans, system-ui, sans-serif);
-       color: var(--color-text-primary, CanvasText); padding: 8px; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+button:disabled { opacity: .35; cursor: default; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7;
+      stroke-linecap: round; stroke-linejoin: round; display: block; }
 
-#bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
-.group { display: inline-flex; gap: 4px; }
-button { font: inherit; padding: 6px 12px; border-radius: 6px; cursor: pointer;
-         border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-         background: transparent; color: inherit; }
-button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 18%, transparent); }
-button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-button:disabled { opacity: .5; cursor: default; }
-label { display: flex; align-items: center; gap: 6px; }
+/* Bars around a stage: the tools on the left, what the tool needs on the right. */
+#app { display: grid; background: var(--bg); border-radius: 10px; overflow: hidden;
+       grid-template: "top top top" 48px "rail stage side" auto "foot foot foot" 28px / 52px minmax(0, 1fr) 216px; }
+body.full #stage { place-items: center; padding-top: 0; }
+body.full #app { height: 100vh; border-radius: 0; grid-template-rows: 48px minmax(0, 1fr) 28px; }
 
+#top { grid-area: top; display: flex; align-items: center; gap: 4px; padding: 0 10px;
+       background: var(--panel); border-bottom: 1px solid var(--line); }
+#title { font-weight: 600; white-space: nowrap; margin-right: 4px; }
+.rule { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+.gap { flex: 1; }
+.icon { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center;
+        color: var(--dim); position: relative; flex: none; }
+.icon:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.icon[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+[data-tip]:hover::after { content: attr(data-tip); position: absolute; z-index: 9; top: calc(100% + 6px); left: 50%;
+        transform: translateX(-50%); white-space: nowrap; background: #000; color: #fff;
+        padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 400; pointer-events: none; }
+#rail [data-tip]:hover::after { top: 50%; left: calc(100% + 8px); transform: translateY(-50%); }
+#zoom { display: flex; align-items: center; background: var(--raised); border-radius: 8px; position: relative; }
+#zoom-level { min-width: 48px; height: 34px; font-variant-numeric: tabular-nums; position: relative; }
+#zoom-menu { position: absolute; z-index: 10; top: calc(100% + 6px); left: 0; right: 0; display: grid;
+             background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+#zoom-menu button { padding: 6px 8px; border-radius: 6px; text-align: left; }
+#zoom-menu button:hover { background: var(--line); }
+#done { background: var(--accent); color: var(--accent-ink); font-weight: 600; padding: 0 18px;
+        height: 34px; border-radius: 17px; margin-left: 6px; }
+#done:hover:not(:disabled) { filter: brightness(1.08); }
+
+#rail { grid-area: rail; background: var(--panel); border-right: 1px solid var(--line);
+        display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; }
+#rail hr { width: 26px; border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+
+/* In the chat the picture keeps its place at the top when the panel beside it grows. */
+#stage { grid-area: stage; position: relative; display: grid; place-items: start center; padding-top: 12px; overflow: hidden;
+         min-height: 200px; background: radial-gradient(circle at 50% 40%, #1d1e21, #121214); }
 /* The frame keeps the picture's shape; the world inside it is what zooms and moves. */
-#frame { position: relative; overflow: hidden; border-radius: 8px; line-height: 0;
-         width: min(100%, var(--natural-width)); aspect-ratio: var(--ratio);
-         touch-action: none; cursor: crosshair; user-select: none; }
+#frame { position: relative; overflow: hidden; line-height: 0; touch-action: none; user-select: none;
+         cursor: crosshair; box-shadow: 0 10px 36px #000a, 0 0 0 1px #000;
+         background: repeating-conic-gradient(#3a3b40 0 25%, #2c2d31 0 50%) 0 0 / 16px 16px; }
 #frame.ringed { cursor: none; }
 #frame.moving { cursor: grab; }
-#frame.sheet { box-sizing: border-box; background: #fff; border: 1px solid #9ca3af; }
+#frame.sheet { background: #fff; }
 #world { position: absolute; inset: 0; transform-origin: 0 0; }
-#picture { width: 100%; height: 100%; display: block; -webkit-user-drag: none; }
-#paint { position: absolute; inset: 0; width: 100%; height: 100%; }
-#frame:not(.sheet) #paint { opacity: .55; }
+#picture, #paint, #ants { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#picture { -webkit-user-drag: none; object-fit: contain; }
+#frame.sheet #picture { opacity: var(--reference, .35); }
+#frame:not(.sheet) #paint { opacity: var(--overlay, .55); }
+#ants { pointer-events: none; }
+body.peek #paint, body.peek #ants { visibility: hidden; }
 
 /* The brush, drawn at its real size where the pointer is. */
 #ring { position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: none;
-        box-sizing: border-box; border: 1.5px solid #fff; outline: 1px solid #000;
-        will-change: transform; }
+        border: 1.5px solid #fff; box-shadow: 0 0 0 1px #000a, inset 0 0 0 1px #000a; will-change: transform; }
+#ring::after { content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px;
+               margin: -1.5px; background: #fff; border-radius: 50%; box-shadow: 0 0 0 1px #0008; }
 
-/* Taking the whole window, where the chat program allows it. */
-body.full { min-height: 100vh; box-sizing: border-box; }
-body.full #frame { margin: 0 auto;
-                   width: min(100%, calc((100vh - 110px) * var(--ratio))); }
+/* What the page has to say: a line over the stage; before the canvas opens, on its own. */
+#status { padding: 10px 14px; text-align: center; }
+#status.error { color: var(--error); }
+#stage #status { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: calc(100% - 24px);
+                 background: #000c; color: #ddd; padding: 6px 12px; border-radius: 16px; font-size: 12px;
+                 pointer-events: none; transition: opacity .3s; }
+#stage #status.error { color: var(--error); }
+#stage #status.quiet { opacity: 0; }
 
-#status { margin-top: 6px; min-height: 1.4em; }
-#status.error { color: #dc2626; }
+#side { grid-area: side; background: var(--panel); border-left: 1px solid var(--line); padding: 12px; overflow: auto; }
+#side h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+#side section { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+#side section:last-child { border: 0; margin: 0; padding: 0; }
+#preview { height: 76px; border-radius: 10px; display: grid; place-items: center; overflow: hidden; margin-bottom: 6px;
+           background: repeating-conic-gradient(#3a3b40 0 25%, #2c2d31 0 50%) 0 0 / 12px 12px; }
+body.sheet #preview { background: #fff; }
+#dot { display: block; border-radius: 50%; }
+#tool-tip { margin: 6px 0 0; color: var(--dim); font-size: 12px; }
+#tool-tip:empty { display: none; }
+.row { display: grid; grid-template-columns: 62px 1fr 30px; align-items: center; gap: 8px; margin: 8px 0 0; }
+.row output { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; margin: 8px 0;
+                    border-radius: 2px; background: var(--line); outline: 0; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%;
+                    background: var(--accent); border: 2px solid var(--panel); }
+input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%;
+                    background: var(--accent); border: 2px solid var(--panel); }
+
+#regions { display: flex; flex-direction: column; gap: 4px; }
+.region { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; min-height: 34px; border-radius: 8px; cursor: pointer; }
+.region:hover { background: var(--raised); }
+.region.on { background: var(--raised); box-shadow: inset 0 0 0 1px var(--accent); }
+.region i { width: 16px; height: 16px; border-radius: 5px; flex: none; }
+.region span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.region.off i, .region.off span { opacity: .4; }
+.region input { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--bg);
+                border: 1px solid var(--accent); border-radius: 5px; padding: 1px 5px; outline: 0; }
+.region .mini { width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center;
+                color: var(--dim); flex: none; opacity: 0; }
+.region .mini svg { width: 16px; height: 16px; }
+.region:hover .mini, .region.on .mini, .region.off .eye { opacity: 1; }
+.region .mini:hover { background: var(--line); color: var(--text); }
+.region .bin:hover { color: var(--error); }
+#add-region { color: var(--dim); padding: 6px 8px; border-radius: 8px; width: 100%; text-align: left; margin-top: 4px; }
+#add-region:hover { color: var(--text); background: var(--raised); }
+
+#foot { grid-area: foot; display: flex; align-items: center; gap: 14px; padding: 0 12px; background: var(--panel);
+        border-top: 1px solid var(--line); color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; }
+kbd { background: var(--raised); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+      padding: 0 5px; font: inherit; color: var(--text); }
+
+/* A narrow frame, as on a phone: the tools go under the picture, the panel shrinks to its controls. */
+@media (max-width: 620px) {
+  #app { grid-template: "top" 48px "stage" auto "side" auto "rail" 50px / minmax(0, 1fr); }
+  body.full #app { grid-template-rows: 48px minmax(0, 1fr) auto 50px; }
+  #rail { flex-direction: row; justify-content: center; border-right: 0; border-top: 1px solid var(--line);
+          padding: 0 8px; overflow-x: auto; }
+  #rail hr, #foot, #preview, #side h3, #tool-tip, .rule, [data-tip]:hover::after { display: none; }
+  .wide-only { display: none !important; }
+  #side { border-left: 0; border-top: 1px solid var(--line); padding: 4px 12px 8px; }
+  #side section { border: 0; margin: 0; padding: 0; }
+  #regions { flex-direction: row; flex-wrap: wrap; margin-top: 6px; }
+  #add-region { width: auto; }
+}

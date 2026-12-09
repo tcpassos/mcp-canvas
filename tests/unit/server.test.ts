@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../../src/core/config.js";
 import { canvasConfig, toolResult } from "../../src/server/config.js";
 import { encodePng } from "../../src/server/png.js";
-import { canvasSize, drawMask, drawSketch, type GrayImage, StrokeError } from "../../src/server/strokes.js";
+import { canvasSize, drawMask, drawRegions, drawSketch, type GrayImage, StrokeError } from "../../src/server/strokes.js";
 
 const at = (image: GrayImage, x: number, y: number): number | undefined => image.data[y * image.width + x];
 const square = { width: 512, height: 512 };
@@ -53,8 +53,31 @@ describe("strokes drawn on the server", () => {
     ];
     for (const [width, height, w, h] of cases) expect(canvasSize({ width, height })).toEqual({ width: w, height: h });
   });
-  it.each(["", "  ", "nonsense", "10:1,1;oops", "0:5,5", "10e:50,50", "10:99999,5"])("refuses %j", (bad) => {
+  it.each(["", "  ", "nonsense", "10:1,1;oops", "10:1,1;", "0:5,5", "10e:50,50", "10:99999,5"])("refuses %j", (bad) => {
     expect(() => drawMask(bad, { width: 256, height: 256 })).toThrow(StrokeError);
+  });
+  it("fills an area, leaves its hole, and takes paint away with an erasing one", () => {
+    const mask = drawMask("a:100,100 300,100 300,300 100,300|180,180 220,180 220,220 180,220", square);
+    expect([at(mask, 150, 150), at(mask, 200, 200), at(mask, 50, 50), at(mask, 100, 100)]).toEqual([255, 0, 0, 255]);
+    const cut = drawMask("a:100,100 300,100 300,300 100,300;ae:90,90 200,90 200,200 90,200", square);
+    expect([at(cut, 150, 150), at(cut, 250, 250)]).toEqual([0, 255]);
+    expect(() => drawMask("a:1,1 2,2", square)).toThrow(/three points/);
+    expect(() => drawMask("a:1,1 900,2 5,5", square)).toThrow(/leaves the canvas/);
+  });
+  it("inverts what is painted so far", () => {
+    const mask = drawMask("40:100,100;i;40:400,400", square);
+    expect([at(mask, 100, 100), at(mask, 300, 300), at(mask, 400, 400)]).toEqual([0, 255, 255]);
+  });
+  it("gives one mask per region, and all of them together as one", () => {
+    const text = "hair=40:100,100\ncoat=a:300,300 400,300 400,400 300,400;40e:100,100";
+    const regions = drawRegions(text, square);
+    expect(regions.map((region) => region.name)).toEqual(["hair", "coat"]);
+    expect([at(regions[0]!.mask, 100, 100), at(regions[0]!.mask, 350, 350)]).toEqual([255, 0]);
+    expect([at(regions[1]!.mask, 100, 100), at(regions[1]!.mask, 350, 350)]).toEqual([0, 255]);
+    const all = drawMask(text, square);
+    expect([at(all, 100, 100), at(all, 350, 350), at(all, 250, 250)]).toEqual([255, 255, 0]);
+    expect(drawRegions("40:100,100", square).map((region) => region.name)).toEqual([""]);
+    expect(() => drawRegions("hair=40:100,100\n40:5,5", square)).toThrow(StrokeError);
   });
   it("draws a sketch as dark lines on white", () => {
     const sketch = drawSketch("6:10,10 200,10", { width: 256, height: 256 });
@@ -86,6 +109,13 @@ describe("the config a server writes", () => {
     expect(told["message"]).toBe("Ask the user.");
     expect(told["mcp-canvas"]).not.toHaveProperty("image");
     expect(meta["mcp-canvas"]).toHaveProperty("image");
+  });
+  it("carries the tools, the brush and the regions, and refuses what the page would", () => {
+    const options = { mode: "mask", width: 640, height: 480, imageTool: "canvas_image", saveTool: "save_mask" } as const;
+    const config = canvasConfig({ ...options, tools: ["brush", "eraser"], brush: { size: 24 }, regions: { names: ["hair"] } });
+    expect(parseConfig(config)).toMatchObject({ tools: ["brush", "eraser"], brush: { size: 24 }, regions: { names: ["hair"] } });
+    expect(() => canvasConfig({ ...options, brush: { size: 9999 } })).toThrow(/brush/);
+    expect(() => canvasConfig({ ...options, mode: "sketch", regions: {} })).toThrow(/mask/);
   });
   it("refuses a mask with no picture", () => {
     expect(() => canvasConfig({ mode: "mask", width: 10, height: 10, saveTool: "s" })).toThrow(/image/);

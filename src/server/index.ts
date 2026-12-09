@@ -4,12 +4,15 @@
  */
 import { readFileSync } from "node:fs";
 
-export { CONFIG_KEY, type CanvasConfigMessage, ConfigError, type InlineImage, type Labels } from "../core/config.js";
+export {
+  CONFIG_KEY, type CanvasConfigMessage, ConfigError, type InlineImage, type Labels, REGIONS_MAX, TOOL_IDS, type ToolId,
+} from "../core/config.js";
 export type { Size } from "../core/geometry.js";
 export { canvasConfig, type CanvasConfigOptions, toolResult } from "./config.js";
 export { encodePng } from "./png.js";
 export {
-  CANVAS_MAX_SIDE, canvasSize, drawMask, drawSketch, type GrayImage, StrokeError,
+  CANVAS_MAX_SIDE, canvasSize, type DrawOptions, drawMask, drawRegions, drawSketch, type GrayImage, StrokeError,
+  STROKES_MAX_CHARS,
 } from "./strokes.js";
 
 /** The MIME type an MCP App resource is served with. */
