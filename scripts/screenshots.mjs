@@ -13,7 +13,7 @@ const browser = await chromium.launch();
 
 /** Opens the playground `width` wide, lets `body` use the canvas, and saves a picture of it. */
 async function shot(name, width, height, body) {
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: "dark" });
   const page = await context.newPage();
   await page.goto(playground);
   const app = page.frameLocator("#app");

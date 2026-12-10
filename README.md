@@ -29,6 +29,9 @@ stand-in chat around it, nothing to install.
 - On a sketch: a pen, outlined shapes, and a picture under the sheet to trace over
   (sent by your server, or pasted or dropped by the user).
 - Mouse, pen and touch; a layout of its own on a narrow screen.
+- What is drawn is still there when the user comes back to the conversation: it is
+  kept in the browser, where the chat program lets a page keep things, under the
+  arguments of your save tool (so give each sheet its own).
 - Light and dark: it follows the chat program's theme, takes its background, text
   colour and font when it gives them, and changes with it. When the chat says nothing,
   it follows the system.

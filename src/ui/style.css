@@ -151,7 +151,7 @@ kbd { background: var(--raised); border: 1px solid var(--line); border-bottom-wi
   #side { border-left: 0; border-top: 1px solid var(--line); padding: 4px 12px 8px;
           display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 28px; }
   #side section { border: 0; margin: 0; padding: 0; flex: 0 1 240px; }
-  #regions-panel { flex: 1 1 100%; order: 1; }
+  #side #regions-panel { flex: 1 1 100%; order: 1; }
   #regions { flex-direction: row; flex-wrap: wrap; margin-top: 6px; }
   #add-region { width: auto; }
 }

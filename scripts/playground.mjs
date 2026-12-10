@@ -50,6 +50,7 @@ const PAGE = ${JSON.stringify(page).replaceAll("</", "<\\/")};
 const $ = (id) => document.getElementById(id);
 const frame = $("app");
 let picture = null;   // { mimeType, data, width, height }
+let imageId = "a1";   // a picture the user drops is another sheet, with its own drawing
 let config = null;
 let mode = "inline";
 
@@ -81,8 +82,8 @@ function open() {
     ? { version: 1, mode: "sketch", width: 768, height: 768, saveTool: { name: "save_sketch", arguments: { sketch_id: "s1" } } }
     : { version: 1, mode: "mask", width: picture.width, height: picture.height,
         image: { mimeType: picture.mimeType, data: picture.data },
-        imageTool: { name: "canvas_image", arguments: { image_id: "a1" } },
-        saveTool: { name: "save_mask", arguments: { image_id: "a1" } },
+        imageTool: { name: "canvas_image", arguments: { image_id: imageId } },
+        saveTool: { name: "save_mask", arguments: { image_id: imageId } },
         ...($("regions").checked ? { regions: {} } : {}) };
   frame.srcdoc = PAGE;
 }
@@ -177,7 +178,7 @@ $("file").addEventListener("change", () => {
   const file = $("file").files[0];
   if (!file) return;
   const img = new Image();
-  img.onload = () => { picture = shrink(img); URL.revokeObjectURL(img.src); $("mode").value = "mask"; open(); };
+  img.onload = () => { picture = shrink(img); imageId = "own-" + Date.now(); URL.revokeObjectURL(img.src); $("mode").value = "mask"; open(); };
   img.src = URL.createObjectURL(file);
 });
 for (const id of ["mode", "regions", "full", "meta"]) $(id).addEventListener("change", open);

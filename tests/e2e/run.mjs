@@ -111,6 +111,33 @@ await scenario("paints, undoes, redoes, clears, and saves the strokes", { toolRe
   await app.locator("#status", { hasText: "Area saved." }).waitFor();
 });
 
+await scenario("keeps what is drawn for when the chat shows the page again", { toolResult: meta(config()) }, async ({ page, app, context }) => {
+  await app.locator("#paint").waitFor();
+  const frame = await box(app);
+  await drag(page, { x: frame.x + 60, y: frame.y + 60 }, { x: frame.x + 160, y: frame.y + 90 });
+  const before = await painted(app);
+  assert.ok(before > 0);
+  await page.reload();
+  await app.locator("#status", { hasText: "What you drew before is back" }).waitFor();
+  // Kept as the text a save sends, with whole pixels: a few on the edge may differ.
+  assert.ok(Math.abs(await painted(app) - before) < before * 0.01, "the same drawing is on the sheet");
+  assert.equal(await app.locator("#undo").isDisabled(), true, "it is where the sheet starts, not a step to undo");
+  await app.locator("#clear").click();
+  await page.reload();
+  await app.locator("#status", { hasText: "Paint over the area" }).waitFor();
+  assert.equal(await painted(app), 0, "a cleared sheet stays clear");
+
+  // A chat program that gives the page no storage: it works as a page that keeps nothing.
+  await context.addInitScript(() => Object.defineProperty(window, "localStorage", { get() { throw new DOMException("denied", "SecurityError"); } }));
+  await page.reload();
+  await app.locator("#paint").waitFor();
+  await drag(page, { x: frame.x + 60, y: frame.y + 60 }, { x: frame.x + 160, y: frame.y + 90 });
+  assert.ok(await painted(app) > 0);
+  await page.reload();
+  await app.locator("#status", { hasText: "Paint over the area" }).waitFor();
+  assert.equal(await painted(app), 0);
+});
+
 await scenario("zooms and moves, and strokes stay in canvas pixels", { toolResult: meta(config()) }, async ({ page, app }) => {
   await app.locator("#app").waitFor();
   const frame = await box(app);

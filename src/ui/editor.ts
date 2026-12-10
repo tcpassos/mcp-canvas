@@ -1,7 +1,7 @@
 import { type CanvasConfig, findConfig, type InlineImage, parseConfig, type ToolId } from "../core/config.js";
 import { CanvasDocument } from "../core/document.js";
 import { clamp, distance, type Point, type Size } from "../core/geometry.js";
-import { encodeLayers, type Layer, type Mark, MARKS_MAX_CHARS } from "../core/mark.js";
+import { decodeLayers, encodeLayers, type Layer, type Mark, MARKS_MAX_CHARS } from "../core/mark.js";
 import { FIT, panBy, settle, type View, zoomAt } from "../core/viewport.js";
 import { type DisplayMode, type Host, payload, type ToolResult } from "../host/host.js";
 import type { Modifiers, PointerPlace, SizedTool, Tool, ToolContext } from "../tools/tool.js";
@@ -11,6 +11,7 @@ import { Outline } from "../view/outline.js";
 import { Renderer } from "../view/renderer.js";
 import type { Dom } from "./dom.js";
 import { applyLook } from "./theme.js";
+import { draftKey, Drafts } from "./drafts.js";
 import { icon, type IconName } from "./icons.js";
 import { RegionList } from "./regions.js";
 
@@ -40,6 +41,9 @@ export class Editor {
   /** A tool result is being opened: a chat program may send it more than once. */
   private opening = false;
   private look: Look = {};
+  private readonly drafts = new Drafts();
+  /** The name this sheet's drawing is kept under, when it has one. */
+  private draftKey: string | undefined;
   private renderer: Renderer | null = null;
   private outline: Outline | null = null;
   private tools: ToolEntry[] = [];
@@ -99,6 +103,7 @@ export class Editor {
       rename: (id, name) => this.document.renameLayer(id, name),
     });
     this.document.subscribe(() => this.refresh());
+    this.document.subscribe(() => this.keep());
   }
 
   /** Connects to the host and waits for the tool result that says what to show. */
@@ -155,13 +160,16 @@ export class Editor {
       dom.viewPanel.hidden = sketch && !picture; // nothing to adjust on a bare sheet
       dom.regionsPanel.hidden = !config.regions;
       const names = config.regions ? (config.regions.names.length ? config.regions.names : ["Region 1"]) : [""];
+      this.draftKey = undefined; // nothing is kept while the sheet is being set up
       this.document.reset(names.map((name, color) => ({ name, color })));
+      const back = this.bringBack(config, names);
+      this.draftKey = draftKey(config);
       this.layerId = this.document.layers[0]?.id ?? 0;
       dom.stage.append(dom.status);
       dom.app.hidden = false;
       this.layout();
       this.refresh();
-      this.say(config.labels.hint ?? (sketch
+      this.say(back ? "What you drew before is back. Press Done when it is ready." : config.labels.hint ?? (sketch
         ? "Draw what the image should follow, then press Done."
         : "Paint over the area to change, then press Done."), "hint");
     } catch (error) {
@@ -169,6 +177,35 @@ export class Editor {
       this.say(`Could not open the canvas: ${message(error)}`, "error");
     }
     this.opening = false;
+  }
+
+  /** Puts back what was drawn on this sheet the last time the page showed it. */
+  private bringBack(config: CanvasConfig, names: readonly string[]): boolean {
+    const key = draftKey(config);
+    const text = key === undefined ? undefined : this.drafts.read(key);
+    if (!text) return false;
+    try {
+      const kept = decodeLayers(text);
+      const layers = names.map((name) => ({ name, marks: [] as Mark[] }));
+      for (const region of kept) {
+        const same = config.regions ? layers.find((layer) => layer.name === region.name) : layers[0];
+        if (same) same.marks.push(...region.marks);
+        else if (layers.length < (config.regions?.max ?? 1)) layers.push(region);
+      }
+      if (layers.every((layer) => layer.marks.length === 0)) return false;
+      this.document.restore(layers.map((layer, color) => ({ ...layer, color })));
+      return true;
+    } catch {
+      return false; // kept by another version of the page: the sheet opens empty
+    }
+  }
+
+  /** Keeps what is drawn, so it is there when the chat program shows the page again. */
+  private keep(): void {
+    const config = this.config;
+    if (!config || this.draftKey === undefined) return;
+    const marks = encodeLayers(this.document.layers, config.regions !== undefined);
+    this.drafts.write(this.draftKey, marks.length > MARKS_MAX_CHARS ? "" : marks);
   }
 
   /** The buttons and the sliders this config asks for. */

@@ -36,6 +36,13 @@ export class CanvasDocument {
     this.changed();
   }
 
+  /** Starts over with layers that have marks already, and no history. */
+  restore(layers: readonly { name: string; color: number; marks: readonly Mark[] }[]): void {
+    this.reset(layers);
+    this.current = this.current.map((layer, index) => ({ ...layer, marks: [...(layers[index]?.marks ?? [])] }));
+    this.changed();
+  }
+
   add(layerId: number, mark: Mark): void {
     if (!this.current.some((layer) => layer.id === layerId)) return;
     this.commit(this.current.map((layer) => (layer.id === layerId ? { ...layer, marks: [...layer.marks, mark] } : layer)));
