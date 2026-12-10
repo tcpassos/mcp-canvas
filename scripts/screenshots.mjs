@@ -92,6 +92,8 @@ await shot("phone", 440, 900, async ({ app, tools }) => {
   const { drag } = await tools();
   await app.locator("#app").waitFor();
   await drag([[560, 95], [640, 95], [650, 130], [570, 135], [560, 165], [640, 165]]);
+  // Drawn here with a mouse, which needs no Done; a finger on a phone gets the button.
+  await app.locator("#done").evaluate((done) => { done.hidden = false; });
 });
 
 await browser.close();

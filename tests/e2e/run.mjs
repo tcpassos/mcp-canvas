@@ -29,7 +29,7 @@ let failures = 0;
 
 async function scenario(name, options, body) {
   const viewport = options.narrow ? { width: 390, height: 800 } : { width: 1200, height: 800 };
-  const context = await browser.newContext({ viewport, hasTouch: !!options.touch, colorScheme: options.scheme ?? "dark" });
+  const context = await browser.newContext({ viewport, hasTouch: !!options.touch || !!options.narrow, colorScheme: options.scheme ?? "dark" });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -61,8 +61,13 @@ async function drag(page, from, to, steps = 6) {
   await page.mouse.move(to.x, to.y, { steps });
   await page.mouse.up();
 }
+/** Saves as the user of that screen does: Done after a touch, the mouse out of the page otherwise. */
 const strokesSaved = async (page, app) => {
-  await app.locator("#done").click();
+  if (await app.locator("#done").isVisible()) await app.locator("#done").click();
+  else {
+    const outer = await page.locator("iframe").boundingBox();
+    await page.mouse.move(outer.x + outer.width / 2, outer.y + outer.height + 30, { steps: 4 });
+  }
   await page.waitForFunction(() => window.saved !== null);
   return await page.evaluate(() => window.saved);
 };
@@ -247,8 +252,7 @@ await scenario("sketch: a blank sheet, a thin pen, outlined shapes, its own save
   assert.equal(await app.locator("#invert").isHidden(), true);
   assert.equal(await app.locator("#picture").isHidden(), true);
   assert.equal(await app.locator("#status").innerText(), "Draw the pose.");
-  await app.locator("#done").click();
-  await app.locator("#status", { hasText: "Draw something first." }).waitFor();
+  assert.equal(await app.locator("#done").isHidden(), true, "with a mouse there is no Done to remember");
   const frame = await box(app);
   const k = frame.width / 640; // the sheet is shown smaller than its 640 pixels
   near(frame.width / frame.height, 4 / 3, 0.01, "shape kept");
@@ -436,10 +440,16 @@ await scenario("on a sketch the eraser starts wide and outlined shapes follow th
 
 await scenario("narrow, as on a phone: every tool and Done stay in reach", { narrow: true, toolResult: meta(config()) }, async ({ page, app }) => {
   await app.locator("#app").waitFor();
+  // Done comes with the first touch: this browser says it has a mouse as well.
+  const sheet = await box(app);
+  await page.touchscreen.tap(sheet.x + 40, sheet.y + 40);
   for (const selector of ["#done", "#undo", "[data-tool=brush]", "[data-tool=move]", "#size"]) {
     const place = await box(app, selector);
     assert.ok(place && place.x >= 0 && place.x + place.width <= 390, `${selector} is inside the window`);
   }
+  await app.locator("#undo").tap();
+  await app.locator("#done").tap();
+  await app.locator("#status", { hasText: "Paint an area first." }).waitFor();
   const frame = await box(app);
   near(frame.width / frame.height, 4 / 3, 0.01, "shape kept");
   await drag(page, at(frame, 40, 40), at(frame, 120, 60));

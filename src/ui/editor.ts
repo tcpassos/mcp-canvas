@@ -181,8 +181,11 @@ export class Editor {
       dom.app.hidden = false;
       this.layout();
       this.refresh();
-      // With a mouse, going back to the chat saves; a finger never leaves the page.
-      const then = window.matchMedia("(hover: hover)").matches ? "then go on in the chat" : "then press Done";
+      // With a mouse, going back to the chat saves, and Done would be one more thing
+      // to remember. A finger or a pen never leaves the page: Done is how they save.
+      const mouse = window.matchMedia("(hover: hover)").matches;
+      dom.done.hidden = mouse;
+      const then = mouse ? "then go on in the chat" : "then press Done";
       this.say(back ? "What you drew before is back. Press Done when it is ready." : config.labels.hint ?? (sketch
         ? `Draw what the image should follow, ${then}.`
         : `Paint over the area to change, ${then}.`), "hint");
@@ -323,6 +326,7 @@ export class Editor {
       this.say(told ?? config.labels.saved ?? "Saved. Now say in the chat what to do with it.", "note");
     } catch (error) {
       this.say(`Could not save: ${message(error)}`, "error");
+      this.dom.done.hidden = false; // a way to try again without changing the drawing
     }
     free();
     if (this.away) this.left(); // drawn on while that save was on its way
@@ -585,6 +589,7 @@ export class Editor {
   private pointerDown(event: PointerEvent): void {
     if (!this.config) return;
     event.preventDefault();
+    if (event.pointerType !== "mouse") this.dom.done.hidden = false; // drawn by hand on a screen that also has a mouse
     const place = this.place(event);
     if (event.pointerType === "touch") {
       this.touches.set(event.pointerId, place.frame);
