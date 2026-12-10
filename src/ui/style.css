@@ -142,16 +142,27 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 
 kbd { background: var(--raised); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
       padding: 0 5px; font: inherit; color: var(--text); }
 
+/* A frame of a chat's column: the panel would take a third of it, so it goes under the picture
+   as a low strip of its controls, and the picture has the whole width. */
+@media (max-width: 1000px) {
+  #app { grid-template: "top top" 48px "rail stage" auto "side side" auto "foot foot" 28px / 52px minmax(0, 1fr); }
+  body.full #app { grid-template-rows: 48px minmax(0, 1fr) auto 28px; }
+  #preview, #side h3, #tool-tip { display: none; }
+  #side { border-left: 0; border-top: 1px solid var(--line); padding: 4px 12px 8px;
+          display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 28px; }
+  #side section { border: 0; margin: 0; padding: 0; flex: 0 1 240px; }
+  #regions-panel { flex: 1 1 100%; order: 1; }
+  #regions { flex-direction: row; flex-wrap: wrap; margin-top: 6px; }
+  #add-region { width: auto; }
+}
+
 /* A narrow frame, as on a phone: the tools go under the picture, the panel shrinks to its controls. */
 @media (max-width: 620px) {
   #app { grid-template: "top" 48px "stage" auto "side" auto "rail" 50px / minmax(0, 1fr); }
   body.full #app { grid-template-rows: 48px minmax(0, 1fr) auto 50px; }
   #rail { flex-direction: row; justify-content: center; border-right: 0; border-top: 1px solid var(--line);
           padding: 0 8px; overflow-x: auto; }
-  #rail hr, #foot, #preview, #side h3, #tool-tip, .rule, [data-tip]:hover::after { display: none; }
+  #rail hr, #foot, .rule, [data-tip]:hover::after { display: none; }
   .wide-only { display: none !important; }
-  #side { border-left: 0; border-top: 1px solid var(--line); padding: 4px 12px 8px; }
-  #side section { border: 0; margin: 0; padding: 0; }
-  #regions { flex-direction: row; flex-wrap: wrap; margin-top: 6px; }
-  #add-region { width: auto; }
+  #side { display: block; }
 }
