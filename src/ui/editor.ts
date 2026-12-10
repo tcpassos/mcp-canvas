@@ -19,6 +19,10 @@ import { RegionList } from "./regions.js";
 const PALETTE = ["#ff4d6d", "#3fb7ff", "#7be07b", "#c48bff", "#ffd23f", "#ff9f43"] as const;
 const INK = "#111";
 const ZOOM_STEP = 1.5;
+/** How long the mouse is out of the page before what is drawn is saved by itself. */
+const LEAVE_WAIT_MS = 700;
+/** How long a save may go unanswered before Done works again. */
+const SAVE_WAIT_MS = 20000;
 /** Room around the picture in the stage, and the tallest the picture is shown in the chat. */
 const MARGIN = 12;
 const INLINE_HEIGHT = 560;
@@ -44,6 +48,12 @@ export class Editor {
   private readonly drafts = new Drafts();
   /** The name this sheet's drawing is kept under, when it has one. */
   private draftKey: string | undefined;
+  /** What the save tool was last sent: the same drawing is not sent again by itself. */
+  private sent = "";
+  private saving = false;
+  /** The mouse is outside the page, and the wait before that counts as having left. */
+  private away = false;
+  private leaving: number | undefined;
   private renderer: Renderer | null = null;
   private outline: Outline | null = null;
   private tools: ToolEntry[] = [];
@@ -164,14 +174,18 @@ export class Editor {
       this.document.reset(names.map((name, color) => ({ name, color })));
       const back = this.bringBack(config, names);
       this.draftKey = draftKey(config);
+      // What is on the sheet as it opens is not news: only a change is saved by itself.
+      this.sent = encodeLayers(this.document.layers, config.regions !== undefined);
       this.layerId = this.document.layers[0]?.id ?? 0;
       dom.stage.append(dom.status);
       dom.app.hidden = false;
       this.layout();
       this.refresh();
+      // With a mouse, going back to the chat saves; a finger never leaves the page.
+      const then = window.matchMedia("(hover: hover)").matches ? "then go on in the chat" : "then press Done";
       this.say(back ? "What you drew before is back. Press Done when it is ready." : config.labels.hint ?? (sketch
-        ? "Draw what the image should follow, then press Done."
-        : "Paint over the area to change, then press Done."), "hint");
+        ? `Draw what the image should follow, ${then}.`
+        : `Paint over the area to change, ${then}.`), "hint");
     } catch (error) {
       this.config = null;
       this.say(`Could not open the canvas: ${message(error)}`, "error");
@@ -270,20 +284,35 @@ export class Editor {
 
   // ---- Saving ------------------------------------------------------------------
 
-  private async save(): Promise<void> {
+  /**
+   * Sends what is drawn to the save tool. `byItself` is the save the page makes when
+   * the user goes back to the chat: it says nothing when there is nothing to send, and
+   * sends a drawing only once, so a save the user refused is not asked again.
+   */
+  private async save(byItself = false): Promise<void> {
     const config = this.config;
-    if (!config) return;
+    if (!config || this.saving || (byItself && (this.opening || this.active))) return;
     if (this.document.isEmpty) {
-      this.say(config.mode === "sketch" ? "Draw something first." : "Paint an area first.", "note");
+      if (!byItself) this.say(config.mode === "sketch" ? "Draw something first." : "Paint an area first.", "note");
       return;
     }
     const marks = encodeLayers(this.document.layers, config.regions !== undefined);
+    if (byItself && marks === this.sent) return;
     if (marks.length > MARKS_MAX_CHARS) {
-      this.say("There is too much drawn to save. Undo some of it, or clear and paint with fewer strokes.", "error");
+      if (!byItself) this.say("There is too much drawn to save. Undo some of it, or clear and paint with fewer strokes.", "error");
       return;
     }
+    this.sent = marks;
+    this.saving = true;
     this.dom.done.disabled = true;
     this.say("Saving…", "note");
+    // A chat program that never answers must not leave Done off for good.
+    const free = (): void => {
+      window.clearTimeout(waiting);
+      this.saving = false;
+      this.dom.done.disabled = false;
+    };
+    const waiting = window.setTimeout(free, SAVE_WAIT_MS);
     try {
       const answer = payload(await this.host.callTool(config.saveTool.name, {
         ...config.saveTool.arguments,
@@ -295,7 +324,14 @@ export class Editor {
     } catch (error) {
       this.say(`Could not save: ${message(error)}`, "error");
     }
-    this.dom.done.disabled = false;
+    free();
+    if (this.away) this.left(); // drawn on while that save was on its way
+  }
+
+  /** The mouse went out of the page: after a moment, that is the user back in the chat. */
+  private left(): void {
+    window.clearTimeout(this.leaving);
+    this.leaving = window.setTimeout(() => void this.save(true), LEAVE_WAIT_MS);
   }
 
   // ---- Tools and buttons -------------------------------------------------------
@@ -312,6 +348,14 @@ export class Editor {
     dom.clear.addEventListener("click", () => this.document.clear());
     dom.invert.addEventListener("click", () => this.document.add(this.layerId, { kind: "invert" }));
     dom.done.addEventListener("click", () => void this.save());
+    document.documentElement.addEventListener("mouseleave", () => {
+      this.away = true;
+      this.left();
+    });
+    document.documentElement.addEventListener("mouseenter", () => {
+      this.away = false;
+      window.clearTimeout(this.leaving);
+    });
     dom.zoomIn.addEventListener("click", () => this.zoom(ZOOM_STEP));
     dom.zoomOut.addEventListener("click", () => this.zoom(1 / ZOOM_STEP));
     dom.zoomLevel.addEventListener("click", (event) => {
@@ -596,6 +640,7 @@ export class Editor {
     const active = this.active;
     if (!active) return;
     this.active = null;
+    if (this.away) this.left(); // a stroke that ended outside the page
     active.tool.up(this.context, cancelled);
   }
 

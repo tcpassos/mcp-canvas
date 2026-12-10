@@ -16,7 +16,7 @@ export interface CanvasConfig {
   readonly image?: InlineImage;
   /** ...or a tool the page calls to get it (the first image block of its result). */
   readonly imageTool?: ToolCall;
-  /** Called on Done with `arguments` plus the strokes as text. */
+  /** Called to save (on Done, or when the mouse goes back to the chat) with `arguments` plus the strokes as text. */
   readonly saveTool: ToolCall;
   /** Name of the argument the strokes go in. Default `strokes`. */
   readonly strokesArgument: string;

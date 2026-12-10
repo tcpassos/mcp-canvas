@@ -29,6 +29,9 @@ stand-in chat around it, nothing to install.
 - On a sketch: a pen, outlined shapes, and a picture under the sheet to trace over
   (sent by your server, or pasted or dropped by the user).
 - Mouse, pen and touch; a layout of its own on a narrow screen.
+- No button to remember: with a mouse, what is drawn is saved when the pointer goes back
+  to the chat, once for each change. Done does the same at once, and is the way on a
+  touch screen, where nothing tells the page the user has left.
 - What is drawn is still there when the user comes back to the conversation: it is
   kept in the browser, where the chat program lets a page keep things, under the
   arguments of your save tool (so give each sheet its own).
@@ -51,7 +54,7 @@ page ── calls ──> your tool `save_mask(strokes=…)`    (hidden from the
 
 1. Your server serves the page as a `ui://` resource and has a tool that declares it.
 2. That tool answers with a **config** under the key `mcp-canvas`: the mode, the size,
-   the picture, and the tool to call on Done.
+   the picture, and the tool to call to save (on Done, or when the user goes back to the chat).
 3. The page sends back **what was drawn as text** (`48:120,80 130,84;…`), not a picture:
    a chat program may show the user the arguments before it runs the save tool, and a
    few hundred characters can be shown where an image cannot. Your server draws the
@@ -211,7 +214,7 @@ The save tool may answer with JSON `{"message": "…"}` to show the user, or
 | | |
 |---|---|
 | Open WebUI 0.13.5 and 0.14.0 | Shows the page in the conversation. Offers no full window. Asks the user to confirm the save. |
-| Claude Desktop | Works with a local server. |
+| Claude Desktop | Works with a local server. Follows its theme, saves without asking the user, offers the whole window, and keeps what is drawn when the user leaves the conversation and comes back. After the page changes, it shows the new one only once it has been quit and started again. |
 | Others | Not tried yet. The page speaks MCP Apps `2026-01-26` and uses only `ui/initialize`, `tools/call`, `ui/request-display-mode`, size notifications and, for the theme, the host context. |
 
 A chat program that does not show MCP Apps still calls your tool; the user just sees

@@ -138,6 +138,45 @@ await scenario("keeps what is drawn for when the chat shows the page again", { t
   assert.equal(await painted(app), 0);
 });
 
+await scenario("saves by itself when the mouse goes back to the chat", { toolResult: meta(config()) }, async ({ page, app }) => {
+  await app.locator("#paint").waitFor();
+  const saves = () => page.evaluate(() => window.calls.filter((call) => call === "tools/call:save_mask").length);
+  const frame = await box(app);
+  const outer = await page.locator("iframe").boundingBox();
+  const leave = async () => {
+    await page.mouse.move(outer.x + outer.width / 2, outer.y + outer.height + 30, { steps: 4 });
+    await page.waitForTimeout(1100);
+  };
+  await app.locator("#status", { hasText: "then go on in the chat" }).waitFor();
+  await page.mouse.move(frame.x + 20, frame.y + 20);
+  await leave();
+  assert.equal(await saves(), 0, "an empty sheet is not sent, and nothing is said");
+  await app.locator("#status", { hasText: "then go on in the chat" }).waitFor();
+
+  await drag(page, { x: frame.x + 60, y: frame.y + 60 }, { x: frame.x + 160, y: frame.y + 90 });
+  await page.mouse.move(outer.x + outer.width / 2, outer.y + outer.height + 30, { steps: 4 });
+  await page.mouse.move(frame.x + 20, frame.y + 20, { steps: 4 });
+  await page.waitForTimeout(1100);
+  assert.equal(await saves(), 0, "a mouse that comes right back has not left");
+  await leave();
+  assert.equal(await saves(), 1, "what is drawn is sent once the mouse has left");
+  await app.locator("#status", { hasText: "Area saved." }).waitFor();
+  await page.mouse.move(frame.x + 20, frame.y + 20);
+  await leave();
+  assert.equal(await saves(), 1, "the same drawing is not sent again");
+
+  await drag(page, { x: frame.x + 200, y: frame.y + 200 }, { x: frame.x + 260, y: frame.y + 220 });
+  await leave();
+  assert.equal(await saves(), 2, "a change is");
+
+  // What the browser kept comes back as it was, and is not news to the server.
+  await page.reload();
+  await app.locator("#status", { hasText: "What you drew before is back" }).waitFor();
+  await page.mouse.move(frame.x + 20, frame.y + 20);
+  await leave();
+  assert.equal(await saves(), 0);
+});
+
 await scenario("zooms and moves, and strokes stay in canvas pixels", { toolResult: meta(config()) }, async ({ page, app }) => {
   await app.locator("#app").waitFor();
   const frame = await box(app);

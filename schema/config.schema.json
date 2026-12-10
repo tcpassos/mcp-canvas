@@ -23,7 +23,7 @@
       }
     },
     "imageTool": { "$ref": "#/$defs/toolCall", "description": "A tool the page calls to get the picture: the first image block of its result." },
-    "saveTool": { "$ref": "#/$defs/toolCall", "description": "Called on Done with `arguments` plus what was drawn as text." },
+    "saveTool": { "$ref": "#/$defs/toolCall", "description": "Called to save (on Done, or when the mouse goes back to the chat) with `arguments` plus what was drawn as text." },
     "strokesArgument": { "type": "string", "default": "strokes", "description": "Name of the argument the strokes go in." },
     "tools": {
       "type": "array",
