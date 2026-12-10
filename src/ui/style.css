@@ -21,9 +21,7 @@
         --stage-a: #e6e7ea; --stage-b: #d6d7db; --check-a: #ffffff; --check-b: #e4e5e8;
         --frame-shadow: 0 6px 24px #0003, 0 0 0 1px #0005; }
 }
-/* A chat program's colours may be written with light-dark(), which reads this. It is set on
-   the body: the root accepts both (the meta tag), so it always has the scheme of what is
-   around the frame, and the frame's rounded corners stay transparent. */
+/* A chat program's colours may be written with light-dark(), which reads this. */
 :root[data-theme=light] body { color-scheme: light; }
 :root[data-theme=dark] body { color-scheme: dark; }
 * { box-sizing: border-box; }
@@ -35,10 +33,12 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
       stroke-linecap: round; stroke-linejoin: round; display: block; }
 
 /* Bars around a stage: the tools on the left, what the tool needs on the right. */
-#app { display: grid; background: var(--bg); border-radius: 10px; overflow: hidden;
+/* Square corners: behind round ones a browser paints black or white, not the chat, whenever
+   the frame's colour scheme and the chat's differ, and the page cannot tell when they do. */
+#app { display: grid; background: var(--bg); overflow: hidden;
        grid-template: "top top top" 48px "rail stage side" auto "foot foot foot" 28px / 52px minmax(0, 1fr) 216px; }
 body.full #stage { place-items: center; padding-top: 0; }
-body.full #app { height: 100vh; border-radius: 0; grid-template-rows: 48px minmax(0, 1fr) 28px; }
+body.full #app { height: 100vh; grid-template-rows: 48px minmax(0, 1fr) 28px; }
 
 #top { grid-area: top; display: flex; align-items: center; gap: 4px; padding: 0 10px;
        background: var(--panel); border-bottom: 1px solid var(--line); }

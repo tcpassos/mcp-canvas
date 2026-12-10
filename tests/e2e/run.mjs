@@ -456,6 +456,18 @@ await scenario("follows the system when the chat says nothing about its look", {
   assert.equal(await colourOf(app, "#top"), "255,255,255");
 });
 
+await scenario("shows no dark corners in a light chat on a dark system", {
+  toolResult: meta(config()), scheme: "dark", context: { theme: "light" },
+}, async ({ page, app }) => {
+  await app.locator("#paint").waitFor();
+  const box = await page.locator("iframe").boundingBox();
+  const pixel = (x, y) => page.screenshot({ clip: { x: box.x + x, y: box.y + y, width: 1, height: 1 } });
+  const inside = await pixel(8, 24);
+  for (const [x, y] of [[0, 0], [box.width - 1, 0], [0, box.height - 1], [box.width - 1, box.height - 1]]) {
+    assert.ok((await pixel(x, y)).equals(inside), `the corner at ${x},${y} has the bar's colour`);
+  }
+});
+
 await scenario("says what went wrong when the tool failed or sent no config", {
   toolResult: { isError: true, content: [{ type: "text", text: "that image is gone" }] },
 }, async ({ app }) => {
