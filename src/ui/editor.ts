@@ -5,10 +5,12 @@ import { encodeLayers, type Layer, type Mark, MARKS_MAX_CHARS } from "../core/ma
 import { FIT, panBy, settle, type View, zoomAt } from "../core/viewport.js";
 import { type DisplayMode, type Host, payload, type ToolResult } from "../host/host.js";
 import type { Modifiers, PointerPlace, SizedTool, Tool, ToolContext } from "../tools/tool.js";
+import { mergeLook, type Look } from "../host/look.js";
 import { toolbox, type ToolEntry } from "../tools/toolbox.js";
 import { Outline } from "../view/outline.js";
 import { Renderer } from "../view/renderer.js";
 import type { Dom } from "./dom.js";
+import { applyLook } from "./theme.js";
 import { icon, type IconName } from "./icons.js";
 import { RegionList } from "./regions.js";
 
@@ -37,6 +39,7 @@ export class Editor {
   private config: CanvasConfig | null = null;
   /** A tool result is being opened: a chat program may send it more than once. */
   private opening = false;
+  private look: Look = {};
   private renderer: Renderer | null = null;
   private outline: Outline | null = null;
   private tools: ToolEntry[] = [];
@@ -103,13 +106,21 @@ export class Editor {
     this.listen();
     this.host.onToolResult((result) => void this.open(result));
     this.host.onDisplayMode((mode) => this.shown(mode));
+    this.host.onLook?.((change) => this.dress(change));
     try {
       const info = await this.host.connect();
+      this.dress(info.look ?? {});
       this.dom.expand.hidden = !info.availableDisplayModes.includes("fullscreen");
       this.shown(info.displayMode);
     } catch (error) {
       this.say(`This chat program did not answer: ${message(error)}`, "error");
     }
+  }
+
+  /** Takes the chat program's theme and colours, or a change to them. */
+  private dress(change: Look): void {
+    this.look = mergeLook(this.look, change);
+    applyLook(document.documentElement, this.look);
   }
 
   // ---- Opening -----------------------------------------------------------------

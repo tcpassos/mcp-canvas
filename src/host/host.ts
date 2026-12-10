@@ -1,4 +1,5 @@
 import type { Size } from "../core/geometry.js";
+import type { Look } from "./look.js";
 
 export type DisplayMode = "inline" | "fullscreen" | "pip";
 
@@ -20,6 +21,8 @@ export interface ToolResult {
 export interface HostInfo {
   readonly displayMode: DisplayMode;
   readonly availableDisplayModes: readonly DisplayMode[];
+  /** How the host looks, when it says: its theme and its colours. */
+  readonly look?: Look;
 }
 
 /**
@@ -33,6 +36,8 @@ export interface Host {
   /** The result of the tool that opened the page. */
   onToolResult(listener: (result: ToolResult) => void): void;
   onDisplayMode(listener: (mode: DisplayMode) => void): void;
+  /** A change to how the host looks: only what changed. A host that never changes can leave it out. */
+  onLook?(listener: (change: Look) => void): void;
   /** Calls a tool of the server that owns the page. */
   callTool(name: string, args: Readonly<Record<string, unknown>>): Promise<ToolResult>;
   /** Asks for another display mode. Answers with the mode the host set. */

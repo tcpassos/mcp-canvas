@@ -29,7 +29,7 @@ let failures = 0;
 
 async function scenario(name, options, body) {
   const viewport = options.narrow ? { width: 390, height: 800 } : { width: 1200, height: 800 };
-  const context = await browser.newContext({ viewport, hasTouch: !!options.touch });
+  const context = await browser.newContext({ viewport, hasTouch: !!options.touch, colorScheme: options.scheme ?? "dark" });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -414,6 +414,46 @@ await scenario("the bucket fills on release, not when a pinch begins; a scribble
   await touch("touchStart", [[150, 150]]);
   await touch("touchEnd", []);
   assert.ok((await painted(app)) > 100000, "a tap fills");
+});
+
+const colourOf = (app, selector) => app.locator(selector).evaluate((element) => {
+  const probe = document.createElement("canvas").getContext("2d");
+  probe.fillStyle = getComputedStyle(element).backgroundColor;
+  probe.fillRect(0, 0, 1, 1);
+  return [...probe.getImageData(0, 0, 1, 1).data.slice(0, 3)].join(",");
+});
+
+await scenario("is light in a light chat and dark in a dark one, and follows a change", {
+  toolResult: meta(config()), context: { theme: "light" },
+}, async ({ page, app }) => {
+  await app.locator("#paint").waitFor();
+  assert.equal(await colourOf(app, "#top"), "255,255,255");
+  await page.evaluate(() => window.changeContext({ theme: "dark" }));
+  await page.waitForFunction(() => document.getElementById("app").contentDocument.documentElement.dataset.theme === "dark");
+  assert.equal(await colourOf(app, "#top"), "30,31,34");
+});
+
+await scenario("takes the chat's own colours for the bars, and gives them back when they go", {
+  toolResult: meta(config()),
+  context: { theme: "dark", styles: { variables: {
+    "--color-background-primary": "light-dark(#ffffff, #30302e)", "--color-text-primary": "light-dark(#141413, #faf9f5)" } } },
+}, async ({ page, app }) => {
+  await app.locator("#paint").waitFor();
+  assert.equal(await colourOf(app, "#top"), "48,48,46");
+  assert.equal(await colourOf(app, "#side"), "48,48,46");
+  await page.evaluate(() => window.changeContext({ theme: "light" }));
+  await page.waitForFunction(() => document.getElementById("app").contentDocument.documentElement.dataset.theme === "light");
+  assert.equal(await colourOf(app, "#top"), "255,255,255", "light-dark() follows the theme");
+  await page.evaluate(() => window.changeContext({ styles: { variables: { "--color-background-primary": "#123456" } } }));
+  await page.waitForFunction(() => !document.getElementById("app").contentDocument.documentElement.style.getPropertyValue("--color-background-primary"));
+  assert.equal(await colourOf(app, "#top"), "255,255,255", "a background without its text is not taken");
+});
+
+await scenario("follows the system when the chat says nothing about its look", {
+  toolResult: meta(config()), scheme: "light",
+}, async ({ app }) => {
+  await app.locator("#paint").waitFor();
+  assert.equal(await colourOf(app, "#top"), "255,255,255");
 });
 
 await scenario("says what went wrong when the tool failed or sent no config", {

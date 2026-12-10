@@ -6,13 +6,14 @@ export function hostHtml(pageHtml, options) {
     const frame = document.getElementById("app");
     window.calls = []; window.saved = null; window.mode = "inline";
     const send = (message) => frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
+    window.changeContext = (params) => send({ method: "ui/notifications/host-context-changed", params });
     window.addEventListener("message", (event) => {
       const msg = event.data;
       if (!msg || !msg.method) return;
       window.calls.push(msg.method + (msg.params && msg.params.name ? ":" + msg.params.name : ""));
       const answer = (result) => send({ id: msg.id, result });
       if (msg.method === "ui/initialize") {
-        answer({ hostContext: { displayMode: "inline", availableDisplayModes: options.modes } });
+        answer({ hostContext: { displayMode: "inline", availableDisplayModes: options.modes, ...(options.context || {}) } });
       } else if (msg.method === "ui/notifications/initialized") {
         send({ method: "ui/notifications/tool-result", params: options.toolResult });
       } else if (msg.method === "ui/request-display-mode") {

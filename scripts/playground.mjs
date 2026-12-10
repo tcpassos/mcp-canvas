@@ -34,6 +34,7 @@ const html = `<!doctype html>
   <label>Mode <select id="mode"><option value="mask">mask (paint over a picture)</option><option value="sketch">sketch (blank sheet)</option></select></label>
   <label>Picture <input id="file" type="file" accept="image/*"></label>
   <label><input id="regions" type="checkbox"> several regions</label>
+  <label>Chat <select id="look"><option value="">says nothing about its look</option><option value="light">light</option><option value="dark">dark</option><option value="own">dark, and gives its colours</option></select></label>
   <label><input id="full" type="checkbox" checked> the chat offers the whole window</label>
   <label><input id="meta" type="checkbox" checked> the chat passes <code>_meta</code> to the page</label>
   <button id="reload">Open again</button>
@@ -130,6 +131,19 @@ function draw(text) {
 }
 
 const send = (message) => frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
+// What the stand-in chat says about its look, and the chat itself dressed the same way.
+const OWN = { "--color-background-primary": "light-dark(#ffffff, #30302e)", "--color-text-primary": "light-dark(#141413, #faf9f5)",
+              "--color-text-secondary": "light-dark(#5e5d59, #c2c0b6)", "--font-sans": "Georgia, serif" };
+function look() {
+  const value = $("look").value;
+  const dark = value === "dark" || value === "own";
+  const chat = document.querySelector(".chat");
+  chat.style.background = value === "own" ? "#30302e" : dark ? "#1e1f22" : "#fff";
+  chat.style.borderColor = dark ? "#3a3b40" : "#d1d5db";
+  if (!value) return {};
+  return { theme: dark ? "dark" : "light", styles: { variables: value === "own" ? OWN : {} } };
+}
+$("look").addEventListener("change", () => send({ method: "ui/notifications/host-context-changed", params: { styles: { variables: {} }, ...look() } }));
 window.addEventListener("message", (event) => {
   if (event.source !== frame.contentWindow) return;
   const msg = event.data;
@@ -139,7 +153,7 @@ window.addEventListener("message", (event) => {
   }
   const answer = (result) => send({ id: msg.id, result });
   if (msg.method === "ui/initialize") {
-    answer({ hostContext: { displayMode: "inline", availableDisplayModes: $("full").checked ? ["inline", "fullscreen"] : ["inline"] } });
+    answer({ hostContext: { displayMode: "inline", availableDisplayModes: $("full").checked ? ["inline", "fullscreen"] : ["inline"], ...look() } });
   } else if (msg.method === "ui/notifications/initialized") {
     send({ method: "ui/notifications/tool-result", params: toolResult() });
   } else if (msg.method === "ui/request-display-mode") {

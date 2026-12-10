@@ -29,6 +29,9 @@ stand-in chat around it, nothing to install.
 - On a sketch: a pen, outlined shapes, and a picture under the sheet to trace over
   (sent by your server, or pasted or dropped by the user).
 - Mouse, pen and touch; a layout of its own on a narrow screen.
+- Light and dark: it follows the chat program's theme, takes its background, text
+  colour and font when it gives them, and changes with it. When the chat says nothing,
+  it follows the system.
 
 Your server picks which of the tools are offered.
 
@@ -204,8 +207,9 @@ The save tool may answer with JSON `{"message": "…"}` to show the user, or
 
 | | |
 |---|---|
-| Open WebUI 0.13.5 | Shows the page in the conversation. Offers no full window. Asks the user to confirm the save. (Seen with the first version of the page; the current one is not tried there yet.) |
-| Others | Not tried yet. The page speaks MCP Apps `2026-01-26` and uses only `ui/initialize`, `tools/call`, `ui/request-display-mode` and size notifications. |
+| Open WebUI 0.13.5 and 0.14.0 | Shows the page in the conversation. Offers no full window. Asks the user to confirm the save. |
+| Claude Desktop | Works with a local server. |
+| Others | Not tried yet. The page speaks MCP Apps `2026-01-26` and uses only `ui/initialize`, `tools/call`, `ui/request-display-mode`, size notifications and, for the theme, the host context. |
 
 A chat program that does not show MCP Apps still calls your tool; the user just sees
 no page.
@@ -239,7 +243,8 @@ python/       the same for a Python server
 ```
 
 To use the editor in a page of your own, without a chat program, implement `Host`
-(`src/host/host.ts`) and pass it to `Editor`.
+(`src/host/host.ts`) and pass it to `Editor`. `HostInfo.look` and `Host.onLook` are optional: they
+carry the theme and colours of what is around the page.
 
 ## License
 

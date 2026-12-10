@@ -1,5 +1,6 @@
 import type { Size } from "../core/geometry.js";
 import type { DisplayMode, Host, HostInfo, ToolResult } from "./host.js";
+import { readLook, type Look } from "./look.js";
 import { RpcChannel } from "./rpc.js";
 
 /** The MCP Apps protocol version this page speaks. */
@@ -38,7 +39,11 @@ export class McpAppHost implements Host {
       ? context.availableDisplayModes.flatMap((mode) => asMode(mode) ?? [])
       : [];
     this.rpc.notify("ui/notifications/initialized");
-    return { displayMode: asMode(context.displayMode) ?? "inline", availableDisplayModes: available };
+    return {
+      displayMode: asMode(context.displayMode) ?? "inline",
+      availableDisplayModes: available,
+      look: readLook(context),
+    };
   }
 
   onToolResult(listener: (result: ToolResult) => void): void {
@@ -49,6 +54,13 @@ export class McpAppHost implements Host {
     this.rpc.on("ui/notifications/host-context-changed", (params) => {
       const mode = asMode(params["displayMode"]);
       if (mode) listener(mode);
+    });
+  }
+
+  onLook(listener: (change: Look) => void): void {
+    this.rpc.on("ui/notifications/host-context-changed", (params) => {
+      const change = readLook(params);
+      if (change.theme || change.variables) listener(change);
     });
   }
 

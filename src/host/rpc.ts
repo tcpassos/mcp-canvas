@@ -10,7 +10,7 @@ type NotificationHandler = (params: Record<string, unknown>) => void;
 export class RpcChannel {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
-  private readonly handlers = new Map<string, NotificationHandler>();
+  private readonly handlers = new Map<string, NotificationHandler[]>();
 
   constructor(
     private readonly peer: Window,
@@ -35,7 +35,7 @@ export class RpcChannel {
   }
 
   on(method: string, handler: NotificationHandler): void {
-    this.handlers.set(method, handler);
+    this.handlers.set(method, [...(this.handlers.get(method) ?? []), handler]);
   }
 
   private receive(message: unknown): void {
@@ -56,7 +56,7 @@ export class RpcChannel {
         return;
       }
       const params = typeof msg.params === "object" && msg.params !== null ? msg.params : {};
-      this.handlers.get(msg.method)?.(params as Record<string, unknown>);
+      for (const handler of this.handlers.get(msg.method) ?? []) handler(params as Record<string, unknown>);
       return;
     }
     if (typeof msg.id !== "number") return;
