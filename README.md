@@ -5,6 +5,15 @@ sheet, inside the conversation, and your MCP server gets what they drew. It is a
 [MCP App](https://modelcontextprotocol.io/extensions/apps/overview): one HTML file of
 about 50 KB, with no dependencies and no network access, that any MCP server can serve.
 
+**[Try it in the browser](https://tcpassos.github.io/mcp-canvas/)**: the page with a
+stand-in chat around it, nothing to install.
+
+![Three named regions marked on a picture: one with the brush, one with the lasso, one with the rectangle](docs/mask.jpg)
+
+| A sketch over a reference picture | On a narrow screen |
+| --- | --- |
+| ![A sheet with a faint picture under it and its shapes traced in pen](docs/sketch.jpg) | <img src="docs/phone.jpg" width="300" alt="The same editor on a phone, with the tools under the picture"> |
+
 - Brush and eraser, with the brush shown at its real size under the pointer. `Shift`
   draws a straight line; `Alt` or the right button takes paint away with any tool.
 - Rectangle, ellipse, lasso and bucket, to mark a large area without painting all of
@@ -209,11 +218,13 @@ npm run build       # dist/index.html (copied to python/mcp_canvas/canvas.html) 
 npm test            # the core and the Node library, without a browser
 npm run e2e         # the built page in Chromium, framed by a stand-in chat program
 npm run playground  # dist/playground.html: the page with a stand-in chat, to try by hand
+npm run screenshots # docs/*.jpg, the pictures above, taken from the playground
 pip install -e "python[test,example]" && pytest python
 ```
 
 The built page is committed in the Python package so that installing from git needs no
 Node; CI fails when it is not the one the sources build.
+Each push to `main` publishes the playground on GitHub Pages (`.github/workflows/pages.yml`).
 
 ```
 src/core/     marks and their text form, the document and its history, the config,

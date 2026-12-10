@@ -8,7 +8,8 @@
     "typecheck": "tsc",
     "e2e": "node tests/e2e/run.mjs",
     "prepare": "npm run build",
-    "playground": "npm run build && node scripts/playground.mjs"
+    "playground": "npm run build && node scripts/playground.mjs",
+    "screenshots": "npm run playground && node scripts/screenshots.mjs"
   },
   "license": "MIT",
   "devDependencies": {
