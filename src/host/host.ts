@@ -40,6 +40,11 @@ export interface Host {
   onLook?(listener: (change: Look) => void): void;
   /** Calls a tool of the server that owns the page. */
   callTool(name: string, args: Readonly<Record<string, unknown>>): Promise<ToolResult>;
+  /**
+   * The text of a resource of the server that owns the page, or `undefined` where the
+   * host does not let a page read one. A host that never can may leave it out.
+   */
+  readResource?(uri: string): Promise<string | undefined>;
   /** Asks for another display mode. Answers with the mode the host set. */
   requestDisplayMode(mode: DisplayMode): Promise<DisplayMode>;
   /** Tells the host how large the page's content is, so it can size the frame. */

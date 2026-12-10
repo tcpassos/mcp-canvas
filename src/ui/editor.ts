@@ -23,6 +23,8 @@ const ZOOM_STEP = 1.5;
 const LEAVE_WAIT_MS = 700;
 /** How long a save may go unanswered before Done works again. */
 const SAVE_WAIT_MS = 20000;
+/** How long the sheet waits for what the server last saved before it opens empty. */
+const RESTORE_WAIT_MS = 4000;
 /** Room around the picture in the stage, and the tallest the picture is shown in the chat. */
 const MARGIN = 12;
 const INLINE_HEIGHT = 560;
@@ -172,10 +174,14 @@ export class Editor {
       const names = config.regions ? (config.regions.names.length ? config.regions.names : ["Region 1"]) : [""];
       this.draftKey = undefined; // nothing is kept while the sheet is being set up
       this.document.reset(names.map((name, color) => ({ name, color })));
-      const back = this.bringBack(config, names);
-      this.draftKey = draftKey(config);
+      const key = draftKey(config);
+      // What the browser kept is the newest, saved or not. A chat program that gives
+      // the page no storage leaves only what the server has.
+      const back = this.putBack(config, names, key === undefined ? undefined : this.drafts.read(key))
+        || this.putBack(config, names, await this.lastSaved(config));
+      this.draftKey = key;
       // What is on the sheet as it opens is not news: only a change is saved by itself.
-      this.sent = encodeLayers(this.document.layers, config.regions !== undefined);
+      this.sent = this.marks(config);
       this.layerId = this.document.layers[0]?.id ?? 0;
       dom.stage.append(dom.status);
       dom.app.hidden = false;
@@ -186,7 +192,7 @@ export class Editor {
       const mouse = window.matchMedia("(hover: hover)").matches;
       dom.done.hidden = mouse;
       const then = mouse ? "then go on in the chat" : "then press Done";
-      this.say(back ? "What you drew before is back. Press Done when it is ready." : config.labels.hint ?? (sketch
+      this.say(back ? "What you drew before is back." : config.labels.hint ?? (sketch
         ? `Draw what the image should follow, ${then}.`
         : `Paint over the area to change, ${then}.`), "hint");
     } catch (error) {
@@ -196,10 +202,21 @@ export class Editor {
     this.opening = false;
   }
 
-  /** Puts back what was drawn on this sheet the last time the page showed it. */
-  private bringBack(config: CanvasConfig, names: readonly string[]): boolean {
-    const key = draftKey(config);
-    const text = key === undefined ? undefined : this.drafts.read(key);
+  /** What the server last saved for this sheet, where it says and the host lets the page ask. */
+  private async lastSaved(config: CanvasConfig): Promise<string | undefined> {
+    const uri = config.strokesResource;
+    if (uri === undefined || !this.host.readResource) return undefined;
+    const slow = new Promise<undefined>((resolve) => window.setTimeout(resolve, RESTORE_WAIT_MS));
+    return await Promise.race([this.host.readResource(uri).catch(() => undefined), slow]);
+  }
+
+  /** What is drawn, as it is sent and kept: empty text for an empty sheet. */
+  private marks(config: CanvasConfig): string {
+    return this.document.isEmpty ? "" : encodeLayers(this.document.layers, config.regions !== undefined);
+  }
+
+  /** Puts `text` on the sheet: what was drawn on it before, as it was kept or saved. */
+  private putBack(config: CanvasConfig, names: readonly string[], text: string | undefined): boolean {
     if (!text) return false;
     try {
       const kept = decodeLayers(text);
@@ -290,16 +307,18 @@ export class Editor {
   /**
    * Sends what is drawn to the save tool. `byItself` is the save the page makes when
    * the user goes back to the chat: it says nothing when there is nothing to send, and
-   * sends a drawing only once, so a save the user refused is not asked again.
+   * sends a drawing only once, so a save the user refused is not asked again. A sheet
+   * cleared after it was saved is sent empty, so the server forgets it too.
    */
   private async save(byItself = false): Promise<void> {
     const config = this.config;
     if (!config || this.saving || (byItself && (this.opening || this.active))) return;
-    if (this.document.isEmpty) {
+    const marks = this.marks(config);
+    // An empty sheet is sent only to take back what was saved before.
+    if (!marks && !this.sent) {
       if (!byItself) this.say(config.mode === "sketch" ? "Draw something first." : "Paint an area first.", "note");
       return;
     }
-    const marks = encodeLayers(this.document.layers, config.regions !== undefined);
     if (byItself && marks === this.sent) return;
     if (marks.length > MARKS_MAX_CHARS) {
       if (!byItself) this.say("There is too much drawn to save. Undo some of it, or clear and paint with fewer strokes.", "error");
@@ -323,7 +342,7 @@ export class Editor {
       }));
       if (typeof answer["error"] === "string") throw new Error(answer["error"]);
       const told = typeof answer["message"] === "string" ? answer["message"] : undefined;
-      this.say(told ?? config.labels.saved ?? "Saved. Now say in the chat what to do with it.", "note");
+      this.say(told ?? (marks ? config.labels.saved : undefined) ?? (marks ? "Saved. Now say in the chat what to do with it." : "Nothing is saved for this sheet now."), "note");
     } catch (error) {
       this.say(`Could not save: ${message(error)}`, "error");
       this.dom.done.hidden = false; // a way to try again without changing the drawing

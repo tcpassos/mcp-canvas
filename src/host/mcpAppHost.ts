@@ -19,6 +19,7 @@ function asMode(value: unknown): DisplayMode | undefined {
  */
 export class McpAppHost implements Host {
   private readonly rpc: RpcChannel;
+  private resources = false;
 
   constructor(
     private readonly app: { name: string; version: string },
@@ -33,7 +34,11 @@ export class McpAppHost implements Host {
       protocolVersion: PROTOCOL_VERSION,
       appInfo: this.app,
       appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
-    })) as { hostContext?: { displayMode?: unknown; availableDisplayModes?: unknown } } | undefined;
+    })) as {
+      hostContext?: { displayMode?: unknown; availableDisplayModes?: unknown };
+      hostCapabilities?: { serverResources?: unknown };
+    } | undefined;
+    this.resources = result?.hostCapabilities?.serverResources !== undefined;
     const context = result?.hostContext ?? {};
     const available = Array.isArray(context.availableDisplayModes)
       ? context.availableDisplayModes.flatMap((mode) => asMode(mode) ?? [])
@@ -66,6 +71,14 @@ export class McpAppHost implements Host {
 
   async callTool(name: string, args: Readonly<Record<string, unknown>>): Promise<ToolResult> {
     return (await this.rpc.request("tools/call", { name, arguments: args })) as ToolResult;
+  }
+
+  async readResource(uri: string): Promise<string | undefined> {
+    if (!this.resources) return undefined;
+    const answer = (await this.rpc.request("resources/read", { uri })) as { contents?: unknown } | undefined;
+    const first: unknown = Array.isArray(answer?.contents) ? answer.contents[0] : undefined;
+    const text = typeof first === "object" && first !== null ? (first as { text?: unknown }).text : undefined;
+    return typeof text === "string" ? text : undefined;
   }
 
   async requestDisplayMode(mode: DisplayMode): Promise<DisplayMode> {

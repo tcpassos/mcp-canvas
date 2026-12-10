@@ -20,6 +20,12 @@ export interface CanvasConfig {
   readonly saveTool: ToolCall;
   /** Name of the argument the strokes go in. Default `strokes`. */
   readonly strokesArgument: string;
+  /**
+   * A resource of the server whose text is what was last saved for this sheet (empty
+   * when nothing was). The page reads it as it opens, so the drawing is there again
+   * when the chat program shows the page anew.
+   */
+  readonly strokesResource?: string;
   readonly labels: Labels;
   /** The tools offered, in the order of their buttons. */
   readonly tools: readonly ToolId[];
@@ -61,6 +67,7 @@ export interface CanvasConfigMessage {
   imageTool?: { name: string; arguments?: Record<string, unknown> };
   saveTool: { name: string; arguments?: Record<string, unknown> };
   strokesArgument?: string;
+  strokesResource?: string;
   labels?: Labels;
   /** Default: every tool that suits the mode. */
   tools?: ToolId[];
@@ -184,6 +191,10 @@ export function parseConfig(value: unknown): CanvasConfig {
   if (strokesArgument !== undefined && (typeof strokesArgument !== "string" || !strokesArgument)) {
     throw new ConfigError("strokesArgument must be text");
   }
+  const strokesResource = value["strokesResource"];
+  if (strokesResource !== undefined && (typeof strokesResource !== "string" || !strokesResource)) {
+    throw new ConfigError("strokesResource must be text");
+  }
   const optional = (key: "hint" | "saved"): string | undefined => {
     const label = labels?.[key];
     if (label !== undefined && typeof label !== "string") throw new ConfigError(`labels.${key} must be text`);
@@ -210,6 +221,7 @@ export function parseConfig(value: unknown): CanvasConfig {
     ...(imageTool !== undefined ? { imageTool: toolCall(imageTool, "imageTool") } : {}),
     saveTool: toolCall(value["saveTool"], "saveTool"),
     strokesArgument: strokesArgument ?? "strokes",
+    ...(strokesResource !== undefined ? { strokesResource } : {}),
     labels: { ...(hint !== undefined ? { hint } : {}), ...(saved !== undefined ? { saved } : {}) },
     tools: tools(value["tools"], mode),
     brush: brush(value["brush"], mode, width),

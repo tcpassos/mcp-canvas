@@ -23,8 +23,9 @@
       }
     },
     "imageTool": { "$ref": "#/$defs/toolCall", "description": "A tool the page calls to get the picture: the first image block of its result." },
-    "saveTool": { "$ref": "#/$defs/toolCall", "description": "Called to save (on Done, or when the mouse goes back to the chat) with `arguments` plus what was drawn as text." },
+    "saveTool": { "$ref": "#/$defs/toolCall", "description": "Called to save (on Done, or when the mouse goes back to the chat) with `arguments` plus what was drawn as text: empty text when the user cleared a sheet that had been saved." },
     "strokesArgument": { "type": "string", "default": "strokes", "description": "Name of the argument the strokes go in." },
+    "strokesResource": { "type": "string", "description": "URI of a resource of the server whose text is what was last saved for this sheet (empty when nothing was). The page reads it as it opens, where the chat program lets a page read resources." },
     "tools": {
       "type": "array",
       "minItems": 1,

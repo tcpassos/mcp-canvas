@@ -52,6 +52,7 @@ const frame = $("app");
 let picture = null;   // { mimeType, data, width, height }
 let imageId = "a1";   // a picture the user drops is another sheet, with its own drawing
 let config = null;
+const savedStrokes = {};  // what each sheet last saved: the page reads it back, as from a server
 let mode = "inline";
 
 function sample() {
@@ -79,11 +80,13 @@ function open() {
   mode = "inline"; frame.className = ""; $("log").textContent = "";
   const sketch = $("mode").value === "sketch";
   config = sketch
-    ? { version: 1, mode: "sketch", width: 768, height: 768, saveTool: { name: "save_sketch", arguments: { sketch_id: "s1" } } }
+    ? { version: 1, mode: "sketch", width: 768, height: 768, saveTool: { name: "save_sketch", arguments: { sketch_id: "s1" } },
+        strokesResource: "playground://strokes/s1" }
     : { version: 1, mode: "mask", width: picture.width, height: picture.height,
         image: { mimeType: picture.mimeType, data: picture.data },
         imageTool: { name: "canvas_image", arguments: { image_id: imageId } },
         saveTool: { name: "save_mask", arguments: { image_id: imageId } },
+        strokesResource: "playground://strokes/" + imageId,
         ...($("regions").checked ? { regions: {} } : {}) };
   frame.srcdoc = PAGE;
 }
@@ -154,7 +157,7 @@ window.addEventListener("message", (event) => {
   }
   const answer = (result) => send({ id: msg.id, result });
   if (msg.method === "ui/initialize") {
-    answer({ hostContext: { displayMode: "inline", availableDisplayModes: $("full").checked ? ["inline", "fullscreen"] : ["inline"], ...look() } });
+    answer({ hostCapabilities: { serverResources: {} }, hostContext: { displayMode: "inline", availableDisplayModes: $("full").checked ? ["inline", "fullscreen"] : ["inline"], ...look() } });
   } else if (msg.method === "ui/notifications/initialized") {
     send({ method: "ui/notifications/tool-result", params: toolResult() });
   } else if (msg.method === "ui/request-display-mode") {
@@ -162,12 +165,15 @@ window.addEventListener("message", (event) => {
     answer({ mode });
   } else if (msg.method === "ui/notifications/size-changed") {
     if (mode === "inline") frame.style.height = msg.params.height + "px";
+  } else if (msg.method === "resources/read") {
+    answer({ contents: [{ uri: msg.params.uri, mimeType: "text/plain", text: savedStrokes[msg.params.uri] ?? "" }] });
   } else if (msg.method === "tools/call") {
     if (msg.params.name === "canvas_image") {
       answer({ content: [{ type: "text", text: "{}" }, { type: "image", mimeType: picture.mimeType, data: picture.data }] });
     } else {
       $("saved").textContent = JSON.stringify(msg.params, null, 2);
       const strokes = msg.params.arguments.strokes;
+      savedStrokes[config.strokesResource] = strokes;
       draw(strokes);
       answer({ content: [{ type: "text", text: JSON.stringify({ message: "Saved: " + strokes.split(/[;\\n]/).length + " mark(s), " + strokes.length + " characters." }) }] });
     }

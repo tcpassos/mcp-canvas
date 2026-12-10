@@ -35,7 +35,8 @@ stand-in chat around it, nothing to install.
   failed.
 - What is drawn is still there when the user comes back to the conversation: it is
   kept in the browser, where the chat program lets a page keep things, under the
-  arguments of your save tool (so give each sheet its own).
+  arguments of your save tool (so give each sheet its own). Where it does not, the
+  page reads what your server last saved, if you give it a `strokesResource`.
 - Light and dark: it follows the chat program's theme, takes its background, text
   colour and font when it gives them, and changes with it. When the chat says nothing,
   it follows the system.
@@ -169,6 +170,7 @@ Optional, all of them:
 | `regions` | A mask only. `{}` lets the user add named regions; `{ "names": ["hair", "coat"] }` opens with these; `"max"` is how many there can be (6 at most). Without it there is one mask and no list of regions. |
 | `image`, `imageTool` on a sketch | A picture shown faintly under the sheet, to trace over. |
 | `strokesArgument` | The name of the argument the text goes in. Default `strokes`. |
+| `strokesResource` | The URI of a resource of your server whose text is what the save tool last got for this sheet (empty when nothing). The page reads it as it opens, when the browser kept no drawing, and puts it back on the sheet. With it, keep the text your save tool gets. |
 
 [`schema/config.schema.json`](schema/config.schema.json) is the full description.
 
@@ -210,13 +212,16 @@ coat=a:50,300 250,300 250,500 50,500
 The save tool may answer with JSON `{"message": "…"}` to show the user, or
 `{"error": "…"}`.
 
+When the user clears a sheet that was saved, the save tool is called once more with
+empty `strokes`: forget what you had for it.
+
 ## Chat programs
 
 | | |
 |---|---|
-| Open WebUI 0.13.5 and 0.14.0 | Shows the page in the conversation. Offers no full window. Asks the user to confirm the save. |
+| Open WebUI 0.13.5 and 0.14.0 | Shows the page in the conversation. Offers no full window. Asks the user to confirm the save. Gives the page no storage, but lets it read a resource without asking: with a `strokesResource` the drawing is back when the conversation is opened again. |
 | Claude Desktop | Works with a local server. Follows its theme, saves without asking the user, offers the whole window, and keeps what is drawn when the user leaves the conversation and comes back. After the page changes, it shows the new one only once it has been quit and started again. |
-| Others | Not tried yet. The page speaks MCP Apps `2026-01-26` and uses only `ui/initialize`, `tools/call`, `ui/request-display-mode`, size notifications and, for the theme, the host context. |
+| Others | Not tried yet. The page speaks MCP Apps `2026-01-26` and uses only `ui/initialize`, `tools/call`, `resources/read` (where the host offers `serverResources`), `ui/request-display-mode`, size notifications and, for the theme, the host context. |
 
 A chat program that does not show MCP Apps still calls your tool; the user just sees
 no page.

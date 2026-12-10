@@ -199,6 +199,8 @@ describe("config", () => {
     expect(config.tools).toEqual(["brush", "eraser", "rect", "ellipse", "lasso", "fill", "move"]);
     expect(config.brush).toEqual({ size: 53, min: 8, max: 213 });
     expect(config.regions).toBeUndefined();
+    expect(config.strokesResource).toBeUndefined();
+    expect(parseConfig({ ...base, strokesResource: "my://strokes/a1" }).strokesResource).toBe("my://strokes/a1");
     const sketch = parseConfig({ ...base, mode: "sketch", image: undefined });
     expect(sketch.tools).not.toContain("lasso");
     expect(sketch.brush).toEqual({ size: 4, min: 2, max: 40 });
@@ -222,6 +224,7 @@ describe("config", () => {
     [{ ...base, width: 0 }, /width/],
     [{ ...base, saveTool: {} }, /saveTool\.name/],
     [{ ...base, image: undefined }, /image or imageTool/],
+    [{ ...base, strokesResource: 3 }, /strokesResource/],
     [{ ...base, tools: ["brush", "spray"] }, /spray/],
     [{ ...base, tools: ["move"] }, /one that draws/],
     [{ ...base, brush: { size: 500, max: 100 } }, /min <= size <= max/],

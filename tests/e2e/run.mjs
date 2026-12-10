@@ -71,6 +71,9 @@ const strokesSaved = async (page, app) => {
   await page.waitForFunction(() => window.saved !== null);
   return await page.evaluate(() => window.saved);
 };
+const noStorage = (context) => context.addInitScript(() =>
+  Object.defineProperty(window, "localStorage", { get() { throw new DOMException("denied", "SecurityError"); } }));
+
 const near = (actual, expected, slack, what) =>
   assert.ok(Math.abs(actual - expected) <= slack, `${what}: ${actual}, expected about ${expected}`);
 
@@ -133,7 +136,7 @@ await scenario("keeps what is drawn for when the chat shows the page again", { t
   assert.equal(await painted(app), 0, "a cleared sheet stays clear");
 
   // A chat program that gives the page no storage: it works as a page that keeps nothing.
-  await context.addInitScript(() => Object.defineProperty(window, "localStorage", { get() { throw new DOMException("denied", "SecurityError"); } }));
+  await noStorage(context);
   await page.reload();
   await app.locator("#paint").waitFor();
   await drag(page, { x: frame.x + 60, y: frame.y + 60 }, { x: frame.x + 160, y: frame.y + 90 });
@@ -180,6 +183,60 @@ await scenario("saves by itself when the mouse goes back to the chat", { toolRes
   await page.mouse.move(frame.x + 20, frame.y + 20);
   await leave();
   assert.equal(await saves(), 0);
+});
+
+await scenario("brings back what the server last saved, where the browser kept nothing", {
+  toolResult: meta(config({ strokesResource: "test://strokes/g1" })), resources: { "test://strokes/g1": "20:60,60 160,90" },
+}, async ({ page, app, context }) => {
+  await noStorage(context);
+  await page.reload();
+  await app.locator("#status", { hasText: "What you drew before is back" }).waitFor();
+  assert.ok(await painted(app) > 0, "the saved drawing is on the sheet");
+  assert.equal(await page.evaluate(() => window.read), "test://strokes/g1");
+  const saves = () => page.evaluate(() => window.calls.filter((call) => call === "tools/call:save_mask").length);
+  const frame = await box(app);
+  const outer = await page.locator("iframe").boundingBox();
+  const leave = async () => {
+    await page.mouse.move(outer.x + outer.width / 2, outer.y + outer.height + 30, { steps: 4 });
+    await page.waitForTimeout(1100);
+  };
+  await page.mouse.move(frame.x + 20, frame.y + 20);
+  await leave();
+  assert.equal(await saves(), 0, "what the server already has is not sent back to it");
+  // Cleared after it was saved: the server is told, or it would come back.
+  await app.locator("#clear").click();
+  await leave();
+  assert.equal(await saves(), 1);
+  assert.equal(await page.evaluate(() => window.saved.arguments.strokes), "", "an empty sheet is sent as empty text");
+});
+
+await scenario("what the browser kept comes before what the server saved", {
+  toolResult: meta(config({ strokesResource: "test://strokes/g1" })), resources: { "test://strokes/g1": "20:60,60 160,90" },
+}, async ({ page, app }) => {
+  await app.locator("#status", { hasText: "What you drew before is back" }).waitFor();
+  const saved = await painted(app);
+  const frame = await box(app);
+  await drag(page, { x: frame.x + 60, y: frame.y + 200 }, { x: frame.x + 300, y: frame.y + 240 });
+  const more = await painted(app);
+  assert.ok(more > saved);
+  await page.reload();
+  await app.locator("#status", { hasText: "What you drew before is back" }).waitFor();
+  assert.ok(Math.abs(await painted(app) - more) < more * 0.01, "the newer drawing, not yet saved, is the one that returns");
+});
+
+await scenario("opens empty when the saved drawing cannot be read", {
+  toolResult: meta(config({ strokesResource: "test://strokes/gone" })), resources: {},
+}, async ({ page, app }) => {
+  await app.locator("#status", { hasText: "Paint over the area" }).waitFor();
+  assert.equal(await painted(app), 0);
+  assert.equal(await page.evaluate(() => window.read), "test://strokes/gone");
+});
+
+await scenario("does not ask for the saved drawing where the chat lets no page read resources", {
+  toolResult: meta(config({ strokesResource: "test://strokes/g1" })),
+}, async ({ page, app }) => {
+  await app.locator("#status", { hasText: "Paint over the area" }).waitFor();
+  assert.equal(await page.evaluate(() => window.calls.includes("resources/read")), false);
 });
 
 await scenario("zooms and moves, and strokes stay in canvas pixels", { toolResult: meta(config()) }, async ({ page, app }) => {

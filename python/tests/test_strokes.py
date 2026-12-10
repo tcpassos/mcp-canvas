@@ -97,6 +97,9 @@ def test_config_and_tool_result():
     assert told["message"] == "Ask the user to paint."
     assert "image" not in told[CONFIG_KEY] and told[CONFIG_KEY]["imageTool"]["name"] == "canvas_image"
     assert meta[CONFIG_KEY]["image"]["mimeType"] == "image/jpeg"
+    assert "strokesResource" not in config
+    kept = canvas_config("sketch", 64, 64, save_tool="save_sketch", strokes_resource="my://strokes/s1")
+    assert kept["strokesResource"] == "my://strokes/s1"
 
 
 def test_config_carries_tools_brush_and_regions():

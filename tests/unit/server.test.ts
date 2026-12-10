@@ -114,6 +114,8 @@ describe("the config a server writes", () => {
     const options = { mode: "mask", width: 640, height: 480, imageTool: "canvas_image", saveTool: "save_mask" } as const;
     const config = canvasConfig({ ...options, tools: ["brush", "eraser"], brush: { size: 24 }, regions: { names: ["hair"] } });
     expect(parseConfig(config)).toMatchObject({ tools: ["brush", "eraser"], brush: { size: 24 }, regions: { names: ["hair"] } });
+    expect(canvasConfig({ ...options, strokesResource: "my://strokes/g1" }).strokesResource).toBe("my://strokes/g1");
+    expect(canvasConfig(options)).not.toHaveProperty("strokesResource");
     expect(() => canvasConfig({ ...options, brush: { size: 9999 } })).toThrow(/brush/);
     expect(() => canvasConfig({ ...options, mode: "sketch", regions: {} })).toThrow(/mask/);
   });

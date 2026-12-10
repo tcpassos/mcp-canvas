@@ -17,6 +17,8 @@ export interface CanvasConfigOptions {
   imageArguments?: Record<string, unknown>;
   /** Name of the argument the strokes go in. Default `strokes`. */
   strokesArgument?: string;
+  /** The URI of a resource whose text is what was last saved for this sheet: the page reads it as it opens. */
+  strokesResource?: string;
   hint?: string;
   saved?: string;
   /** The tools offered, in the order of their buttons. Default: every tool that suits the mode. */
@@ -41,6 +43,7 @@ export function canvasConfig(options: CanvasConfigOptions): CanvasConfigMessage 
     saveTool: { name: options.saveTool, arguments: { ...options.saveArguments } },
   };
   if (options.strokesArgument !== undefined) config.strokesArgument = options.strokesArgument;
+  if (options.strokesResource !== undefined) config.strokesResource = options.strokesResource;
   if (options.image) {
     config.image = {
       mimeType: options.imageMime ?? "image/jpeg",

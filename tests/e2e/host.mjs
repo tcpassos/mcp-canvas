@@ -13,7 +13,7 @@ export function hostHtml(pageHtml, options) {
       window.calls.push(msg.method + (msg.params && msg.params.name ? ":" + msg.params.name : ""));
       const answer = (result) => send({ id: msg.id, result });
       if (msg.method === "ui/initialize") {
-        answer({ hostContext: { displayMode: "inline", availableDisplayModes: options.modes, ...(options.context || {}) } });
+        answer({ ...(options.resources ? { hostCapabilities: { serverResources: {} } } : {}), hostContext: { displayMode: "inline", availableDisplayModes: options.modes, ...(options.context || {}) } });
       } else if (msg.method === "ui/notifications/initialized") {
         send({ method: "ui/notifications/tool-result", params: options.toolResult });
       } else if (msg.method === "ui/request-display-mode") {
@@ -22,6 +22,11 @@ export function hostHtml(pageHtml, options) {
         answer({ mode: msg.params.mode });
       } else if (msg.method === "ui/notifications/size-changed") {
         if (window.mode === "inline") frame.style.height = msg.params.height + "px";
+      } else if (msg.method === "resources/read") {
+        window.read = msg.params.uri;
+        const text = options.resources[msg.params.uri];
+        if (text === undefined) send({ id: msg.id, error: { code: -32603, message: "no such resource" } });
+        else answer({ contents: [{ uri: msg.params.uri, mimeType: "text/plain", text }] });
       } else if (msg.method === "tools/call") {
         if (msg.params.name === options.imageToolName) {
           answer({ content: [{ type: "text", text: "{}" }, { type: "image", ...options.image }] });

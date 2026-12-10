@@ -25,6 +25,7 @@ def canvas_config(
     image_tool: str | None = None,
     image_arguments: dict[str, Any] | None = None,
     strokes_argument: str = "strokes",
+    strokes_resource: str | None = None,
     hint: str | None = None,
     saved: str | None = None,
     tools: list[str] | None = None,
@@ -37,6 +38,11 @@ def canvas_config(
     `width` and `height` are the canvas in pixels, and the strokes come back in those
     pixels. On Done the page calls `save_tool` with `save_arguments` plus the strokes
     as text under `strokes_argument`.
+
+    `strokes_resource` is the URI of a resource of yours whose text is what was last
+    saved for this sheet (empty when nothing was). The page reads it as it opens, so
+    the drawing is there again when the chat program shows the page anew. After the
+    user clears a sheet that was saved, the save tool is called with empty strokes.
 
     A mask needs its picture: pass `image` (the bytes; they travel in `_meta`, which a
     chat program does not show the language model), `image_tool` (a tool the page
@@ -68,6 +74,8 @@ def canvas_config(
     }
     if strokes_argument != "strokes":
         config["strokesArgument"] = strokes_argument
+    if strokes_resource:
+        config["strokesResource"] = strokes_resource
     if image is not None:
         config["image"] = {"mimeType": image_mime, "data": base64.b64encode(image).decode("ascii")}
     if image_tool is not None:
