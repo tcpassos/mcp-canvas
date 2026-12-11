@@ -1,19 +1,20 @@
 /**
  * A small MCP server in TypeScript that uses mcp-canvas, to try the page in a chat
- * program and to copy from. It takes drawings and marks areas of a grey test card;
- * what the user makes is saved as PNG files in a folder.
+ * program and to copy from. It takes drawings, marks areas of a grey test card, and
+ * takes pictures the user gives; what the user makes or gives is saved in a folder.
  *
  *     npm install && npm run build
  *     node examples/server.ts ./out          # stdio (Node 22.18 or newer runs .ts)
  *
- * Tools for the assistant: `mark_area`, `sketch`. The page's own tools (`canvas_image`,
- * `save_mask`, `save_sketch`) are marked `visibility: ["app"]`, which a chat program
- * that follows MCP Apps keeps away from the language model.
+ * Tools for the assistant: `mark_area`, `sketch`, `give_picture`. The page's own tools
+ * (`canvas_image`, `save_mask`, `save_sketch`, `given_picture`, `save_picture`) are
+ * marked `visibility: ["app"]`, which a chat program that follows MCP Apps keeps away
+ * from the language model.
  *
  * In a project of your own, import from "mcp-canvas" instead of the build folder.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -100,6 +101,51 @@ server.registerTool("save_sketch", {
     return { content: [failed(error)] };
   }
   return { content: [text(JSON.stringify({ message: `Drawing saved as ${name}. Now say in the chat what it is.` }))] };
+});
+
+/** The two kinds of file the page sends, by the bytes each starts with, and the ending each is stored under. */
+const KINDS = [
+  { mimeType: "image/jpeg", ending: "jpg", start: [0xff, 0xd8, 0xff] },
+  { mimeType: "image/png", ending: "png", start: [0x89, 0x50, 0x4e, 0x47] },
+];
+
+server.registerTool("give_picture", {
+  description: "Ask the user for a picture of their own: a file, a paste or a drop. It is saved as picture-<id>.jpg, or .png when part of it is transparent, at most 1024 pixels on a side.",
+  _meta: OPENS_PAGE,
+}, async () => {
+  const pictureId = randomUUID().slice(0, 8);
+  const config = canvasConfig({
+    mode: "picture", maxWidth: 1024, maxHeight: 1024,
+    imageTool: "given_picture", imageArguments: { picture_id: pictureId },
+    saveTool: "save_picture", saveArguments: { picture_id: pictureId },
+  });
+  const result = toolResult(config, { picture_id: pictureId, message: "A button to choose a picture is on screen. Ask the user to give one." });
+  return { content: [text(result.text)], _meta: result.meta };
+});
+
+server.registerTool("given_picture", {
+  description: "For the canvas page, not for the assistant: the picture the user gave, once there is one, so the page shows it when it is opened again.",
+  inputSchema: { picture_id: z.string().regex(/^[a-z0-9]+$/) },
+  _meta: PAGE_ONLY,
+}, async ({ picture_id }) => {
+  const kind = KINDS.find(({ ending }) => existsSync(join(FOLDER, `picture-${picture_id}.${ending}`)));
+  if (!kind) return { content: [text("{}")] };
+  const data = readFileSync(join(FOLDER, `picture-${picture_id}.${kind.ending}`)).toString("base64");
+  return { content: [text("{}"), { type: "image" as const, mimeType: kind.mimeType, data }] };
+});
+
+server.registerTool("save_picture", {
+  description: "For the canvas page, not for the assistant: store the picture the user gave.",
+  inputSchema: { picture_id: z.string().regex(/^[a-z0-9]+$/), picture: z.object({ mimeType: z.string(), data: z.string() }) },
+  _meta: PAGE_ONLY,
+}, async ({ picture_id, picture }) => {
+  const file = Buffer.from(picture.data, "base64");
+  const kind = KINDS.find(({ mimeType, start }) => mimeType === picture.mimeType && start.every((byte, index) => file[index] === byte));
+  if (!kind) return { content: [failed("the picture must be a JPEG or a PNG")] };
+  for (const { ending } of KINDS) rmSync(join(FOLDER, `picture-${picture_id}.${ending}`), { force: true }); // the one given before
+  const name = `picture-${picture_id}.${kind.ending}`;
+  writeFileSync(join(FOLDER, name), file);
+  return { content: [text(JSON.stringify({ message: `Picture saved as ${name}. Now say in the chat what to do with it.` }))] };
 });
 
 await server.connect(new StdioServerTransport());

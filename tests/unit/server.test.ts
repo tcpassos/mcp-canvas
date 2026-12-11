@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "../../src/core/config.js";
+import { parseConfig, parsePictureConfig } from "../../src/core/config.js";
 import { canvasConfig, toolResult } from "../../src/server/config.js";
 import { encodePng } from "../../src/server/png.js";
 import { canvasSize, drawMask, drawRegions, drawSketch, type GrayImage, StrokeError } from "../../src/server/strokes.js";
@@ -119,6 +119,34 @@ describe("the config a server writes", () => {
     expect(() => canvasConfig({ ...options, brush: { size: 9999 } })).toThrow(/brush/);
     expect(() => canvasConfig({ ...options, mode: "sketch", regions: {} })).toThrow(/mask/);
   });
+  it("writes a picture mode config, and keeps what is for drawing out of it", () => {
+    const options = { mode: "picture", maxWidth: 1024, maxHeight: 1024, saveTool: "save_picture", saveArguments: { id: "p1" } } as const;
+    expect(canvasConfig(options)).toEqual({
+      version: 1, mode: "picture", maxWidth: 1024, maxHeight: 1024, saveTool: { name: "save_picture", arguments: { id: "p1" } },
+    });
+    const config = canvasConfig({
+      ...options, saveUrl: "https://my.example/pictures/p1", pictureArgument: "photo",
+      image: new TextEncoder().encode("jpeg"), imageTool: "given_picture", imageArguments: { id: "p1" }, hint: "Give a photo.",
+    });
+    expect(parsePictureConfig(config)).toMatchObject({
+      saveUrl: "https://my.example/pictures/p1", pictureArgument: "photo", image: { mimeType: "image/jpeg", data: "anBlZw==" },
+      imageTool: { name: "given_picture", arguments: { id: "p1" } }, labels: { hint: "Give a photo." },
+    });
+    const { text, meta } = toolResult(config);
+    expect((JSON.parse(text) as Record<string, unknown>)["mcp-canvas"]).not.toHaveProperty("image");
+    expect(meta["mcp-canvas"]).toHaveProperty("image");
+    expect(() => canvasConfig({ ...options, saveUrl: "file:///tmp/in" })).toThrow(/saveUrl/);
+    expect(() => canvasConfig({ ...options, maxWidth: 0 })).toThrow(/maxWidth/);
+    // From code that is not type-checked, a field of the other kind is a mistake that is told.
+    const loose = canvasConfig as unknown as (options: Record<string, unknown>) => unknown;
+    for (const drawing of [{ width: 640 }, { tools: ["brush"] }, { brush: { size: 8 } }, { regions: {} }, { strokesArgument: "lines" }, { strokesResource: "my://s" }]) {
+      expect(() => loose({ ...options, ...drawing })).toThrow(/not for a picture/);
+    }
+    const sketch = { mode: "sketch", width: 64, height: 64, saveTool: "save_sketch" };
+    for (const given of [{ saveUrl: "https://my.example/in" }, { pictureArgument: "photo" }, { maxWidth: 64 }]) {
+      expect(() => loose({ ...sketch, ...given })).toThrow(/is for a picture/);
+    }
+  });
   it("refuses a mask with no picture", () => {
     expect(() => canvasConfig({ mode: "mask", width: 10, height: 10, saveTool: "s" })).toThrow(/image/);
   });
@@ -151,6 +179,31 @@ describe("the example server, over stdio", () => {
 
       const refused = await client.callTool({ name: "save_mask", arguments: { strokes: "nonsense" } });
       expect(JSON.stringify(refused.content)).toContain("size:x,y");
+
+      expect(tools["give_picture"]?._meta).toMatchObject({ ui: { resourceUri: "ui://mcp-canvas/canvas" } });
+      expect(tools["save_picture"]?._meta).toMatchObject({ ui: { visibility: ["app"] } });
+      const asked = await client.callTool({ name: "give_picture", arguments: {} });
+      const picture = parsePictureConfig((asked._meta as Record<string, unknown>)["mcp-canvas"]);
+      expect(picture).toMatchObject({ maxWidth: 1024, maxHeight: 1024, pictureArgument: "picture" });
+      const stored = { name: picture.imageTool!.name, arguments: { ...picture.imageTool!.arguments } };
+      expect(JSON.stringify((await client.callTool(stored)).content)).not.toContain("image");
+      const give = (mimeType: string, bytes: number[]) => client.callTool({
+        name: picture.saveTool.name,
+        arguments: { ...picture.saveTool.arguments, picture: { mimeType, data: Buffer.from(bytes).toString("base64") } },
+      });
+      const id = String(picture.saveTool.arguments["picture_id"]);
+      const jpeg = [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
+      expect(JSON.stringify((await give("image/jpeg", jpeg)).content)).toContain(`picture-${id}.jpg`);
+      expect([...readFileSync(join(folder, `picture-${id}.jpg`))]).toEqual(jpeg);
+      expect(JSON.stringify((await client.callTool(stored)).content)).toContain("image/jpeg");
+      // Another picture replaces it, whatever kind of file each was.
+      const png = [0x89, 0x50, 0x4e, 0x47, 4, 5];
+      expect(JSON.stringify((await give("image/png", png)).content)).toContain(`picture-${id}.png`);
+      expect([...readFileSync(join(folder, `picture-${id}.png`))]).toEqual(png);
+      expect(existsSync(join(folder, `picture-${id}.jpg`))).toBe(false);
+      expect(JSON.stringify((await client.callTool(stored)).content)).toContain("image/png");
+      expect(JSON.stringify((await give("image/gif", [1, 2, 3])).content)).toContain("JPEG or a PNG");
+      expect(JSON.stringify((await give("image/png", jpeg)).content)).toContain("JPEG or a PNG");
     } finally {
       await client.close();
     }

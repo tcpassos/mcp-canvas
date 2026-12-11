@@ -16,3 +16,9 @@ export function distance(a: Point, b: Point): number {
 export function clamp(value: number, low: number, high: number): number {
   return Math.min(high, Math.max(low, value));
 }
+
+/** `size` shrunk to fit inside `box` with its shape kept. What already fits stays as it is. */
+export function fitInside(size: Size, box: Size): Size {
+  const scale = Math.min(1, box.width / size.width, box.height / size.height);
+  return { width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) };
+}

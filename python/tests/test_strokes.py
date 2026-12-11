@@ -1,11 +1,13 @@
+import base64
+import io
 import json
 
 import pytest
 from PIL import Image
 
 import mcp_canvas
-from mcp_canvas import (CONFIG_KEY, StrokeError, canvas_config, canvas_size, draw_mask,
-                        draw_regions, draw_sketch, feather, page, shrink_for_canvas, tool_result)
+from mcp_canvas import (CONFIG_KEY, PictureError, StrokeError, canvas_config, canvas_size, draw_mask,
+                        draw_regions, draw_sketch, feather, page, read_picture, shrink_for_canvas, tool_result)
 
 
 def test_the_page_is_one_self_contained_file():
@@ -121,6 +123,63 @@ def test_a_mask_config_needs_its_picture():
     with pytest.raises(ValueError):
         canvas_config("mask", 10, 10, save_tool="s")
     assert canvas_config("sketch", 10, 10, save_tool="s")["mode"] == "sketch"
+
+
+def test_a_picture_config():
+    config = canvas_config("picture", max_width=1024, max_height=768, save_tool="save_picture",
+                           save_arguments={"id": "p1"})
+    assert config == {"version": 1, "mode": "picture", "maxWidth": 1024, "maxHeight": 768,
+                      "saveTool": {"name": "save_picture", "arguments": {"id": "p1"}}}
+    full = canvas_config("picture", max_width=1024, max_height=768, save_tool="save_picture",
+                         save_url="https://my.example/pictures/p1", picture_argument="photo", image=b"jpeg",
+                         image_tool="given_picture", image_arguments={"id": "p1"}, hint="Give a photo.", saved="Got it.")
+    assert full["saveUrl"] == "https://my.example/pictures/p1" and full["pictureArgument"] == "photo"
+    assert full["image"] == {"mimeType": "image/jpeg", "data": "anBlZw=="}
+    assert full["imageTool"] == {"name": "given_picture", "arguments": {"id": "p1"}}
+    assert full["labels"] == {"hint": "Give a photo.", "saved": "Got it."}
+    text, meta = tool_result(full)
+    assert "image" not in json.loads(text)[CONFIG_KEY] and meta[CONFIG_KEY]["image"]
+
+
+def test_a_picture_config_takes_nothing_that_is_for_drawing_and_the_reverse():
+    box = {"max_width": 10, "max_height": 10}
+    for drawing in ({"width": 10}, {"height": 10}, {"tools": ["brush"]}, {"brush": {"size": 8}}, {"regions": {}},
+                    {"strokes_argument": "lines"}, {"strokes_resource": "my://strokes/s1"}):
+        with pytest.raises(ValueError, match="not for a picture"):
+            canvas_config("picture", save_tool="s", **box, **drawing)
+    with pytest.raises(ValueError, match="not for a picture"):
+        canvas_config("picture", 10, 10, save_tool="s")
+    with pytest.raises(ValueError, match="max_width and max_height"):
+        canvas_config("picture", save_tool="s", max_width=10)
+    for bad in ("ftp://files.example/in", "/pictures", "https://", "pictures"):
+        with pytest.raises(ValueError, match="save_url"):
+            canvas_config("picture", save_tool="s", save_url=bad, **box)
+    assert canvas_config("picture", save_tool="s", save_url="http://localhost:8000/in", **box)["saveUrl"]
+    for given in ({"save_url": "https://my.example/in"}, {"picture_argument": "photo"}, {"max_width": 10}):
+        with pytest.raises(ValueError, match="is for a picture"):
+            canvas_config("sketch", 10, 10, save_tool="s", **given)
+    with pytest.raises(ValueError, match="width and height"):
+        canvas_config("sketch", save_tool="s")
+    with pytest.raises(ValueError, match="mode"):
+        canvas_config("photo", 10, 10, save_tool="s")
+
+
+def test_read_picture_takes_what_the_save_tool_or_the_post_gets():
+    def file(image, kind):
+        buffer = io.BytesIO()
+        image.save(buffer, format=kind)
+        return buffer.getvalue()
+    jpeg = file(Image.new("RGB", (64, 48), "red"), "JPEG")
+    for sent in ({"mimeType": "image/jpeg", "data": base64.b64encode(jpeg).decode("ascii")}, jpeg):
+        picture = read_picture(sent)
+        assert (picture.size, picture.mode, picture.format) == ((64, 48), "RGB", "JPEG")
+        assert picture.getpixel((32, 24))[0] > 200
+    clear = read_picture(file(Image.new("RGBA", (8, 8), (0, 0, 255, 0)), "PNG"))
+    assert (clear.mode, clear.format, clear.getpixel((4, 4))) == ("RGBA", "PNG", (0, 0, 255, 0))
+    for bad in ({}, {"data": "not base64!"}, {"data": "bm90IGEgcGljdHVyZQ=="}, {"data": 3}, "words", b"", b"not a picture",
+                file(Image.new("RGB", (8, 8)), "GIF")):
+        with pytest.raises(PictureError):
+            read_picture(bad)
 
 
 def test_version():

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, findConfig, parseConfig } from "../../src/core/config.js";
+import { ConfigError, findConfig, isPictureConfig, parseConfig, parsePictureConfig } from "../../src/core/config.js";
 import { CanvasDocument } from "../../src/core/document.js";
+import { fitInside } from "../../src/core/geometry.js";
 import { area2, floodRings, simplify, trace } from "../../src/core/fill.js";
 import { cleanName, decodeLayers, decodeMarks, encodeLayers, encodeMarks, type Mark } from "../../src/core/mark.js";
 import { ellipse, rectangle, squared } from "../../src/core/shapes.js";
@@ -166,6 +167,17 @@ describe("shapes", () => {
   });
 });
 
+describe("a picture shrunk to fit a box", () => {
+  it("keeps its shape, and is never enlarged", () => {
+    const box = { width: 1024, height: 1024 };
+    expect(fitInside({ width: 4000, height: 3000 }, box)).toEqual({ width: 1024, height: 768 });
+    expect(fitInside({ width: 3000, height: 4000 }, box)).toEqual({ width: 768, height: 1024 });
+    expect(fitInside({ width: 2000, height: 500 }, { width: 800, height: 100 })).toEqual({ width: 400, height: 100 });
+    expect(fitInside({ width: 640, height: 480 }, box)).toEqual({ width: 640, height: 480 });
+    expect(fitInside({ width: 5000, height: 2 }, box)).toEqual({ width: 1024, height: 1 });
+  });
+});
+
 describe("viewport", () => {
   const frame = { width: 400, height: 300 };
 
@@ -191,6 +203,46 @@ describe("viewport", () => {
 
 describe("config", () => {
   const base = { version: 1, mode: "mask", width: 640, height: 480, image: { mimeType: "image/png", data: "AA==" }, saveTool: { name: "save_mask" } };
+
+  const picture = { version: 1, mode: "picture", maxWidth: 1024, maxHeight: 768, saveTool: { name: "save_picture" } };
+
+  it("reads a picture mode config, which has fields of its own", () => {
+    expect(isPictureConfig(picture)).toBe(true);
+    expect(isPictureConfig(base)).toBe(false);
+    expect(isPictureConfig("picture")).toBe(false);
+    expect(parsePictureConfig(picture)).toEqual({
+      version: 1, mode: "picture", maxWidth: 1024, maxHeight: 768, saveTool: { name: "save_picture", arguments: {} },
+      pictureArgument: "picture", labels: {},
+    });
+    const full = parsePictureConfig({
+      ...picture, saveUrl: "https://my.example/pictures/p1", pictureArgument: "photo", image: base.image,
+      imageTool: { name: "given_picture" }, labels: { hint: "Give a photo.", saved: "Got it." },
+    });
+    expect(full).toMatchObject({
+      saveUrl: "https://my.example/pictures/p1", pictureArgument: "photo", image: base.image,
+      imageTool: { name: "given_picture", arguments: {} }, labels: { hint: "Give a photo.", saved: "Got it." },
+    });
+    expect(parsePictureConfig({ ...picture, saveUrl: "http://localhost:8000/in" }).saveUrl).toBe("http://localhost:8000/in");
+    // What is only for drawing is not read, right or wrong.
+    expect(parsePictureConfig({ ...picture, width: 0, tools: ["spray"], regions: { max: 9 } })).not.toHaveProperty("tools");
+  });
+
+  it.each([
+    [{ ...picture, version: 2 }, /version/],
+    [{ ...picture, mode: "mask" }, /mode/],
+    [{ ...picture, maxWidth: undefined, width: 1024 }, /maxWidth/],
+    [{ ...picture, maxHeight: 0 }, /maxHeight/],
+    [{ ...picture, saveTool: undefined }, /saveTool/],
+    [{ ...picture, saveUrl: "ftp://files.example/in" }, /saveUrl/],
+    [{ ...picture, saveUrl: "/pictures" }, /saveUrl/],
+    [{ ...picture, saveUrl: 3 }, /saveUrl/],
+    [{ ...picture, pictureArgument: "" }, /pictureArgument/],
+    [{ ...picture, image: "AA==" }, /image/],
+    [{ ...picture, labels: { hint: 3 } }, /labels\.hint/],
+  ])("refuses a picture mode config it cannot use: %#", (value, pattern) => {
+    expect(() => parsePictureConfig(value)).toThrow(ConfigError);
+    expect(() => parsePictureConfig(value)).toThrow(pattern);
+  });
 
   it("fills in what a server may leave out", () => {
     const config = parseConfig(base);

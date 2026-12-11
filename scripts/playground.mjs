@@ -24,6 +24,7 @@ const html = `<!doctype html>
   pre { margin: 0; padding: 10px; background: #111827; color: #e5e7eb; border-radius: 8px; white-space: pre-wrap;
         word-break: break-all; max-height: 260px; overflow: auto; font-size: 12px; }
   #result { max-width: 100%; border-radius: 8px; border: 1px solid #d1d5db; background: #000; }
+  #result.picture { background: repeating-conic-gradient(#fff 0 25%, #ddd 0 50%) 0 0 / 16px 16px; }
 </style>
 </head>
 <body>
@@ -31,7 +32,7 @@ const html = `<!doctype html>
 <p>The page as a chat program would show it, with this file playing the chat program and the server.
    Nothing leaves your browser.</p>
 <div class="controls">
-  <label>Mode <select id="mode"><option value="mask">mask (paint over a picture)</option><option value="sketch">sketch (blank sheet)</option></select></label>
+  <label>Mode <select id="mode"><option value="mask">mask (paint over a picture)</option><option value="sketch">sketch (blank sheet)</option><option value="picture">picture (give one of your own)</option></select></label>
   <label>Picture <input id="file" type="file" accept="image/*"></label>
   <label><input id="regions" type="checkbox"> several regions</label>
   <label>Chat <select id="look"><option value="">says nothing about its look</option><option value="light">light</option><option value="dark">dark</option><option value="own">dark, and gives its colours</option></select></label>
@@ -41,8 +42,8 @@ const html = `<!doctype html>
 </div>
 <div class="chat"><iframe id="app" title="canvas"></iframe></div>
 <div class="out">
-  <div><h2>What the save tool received</h2><pre id="saved">Press Done in the canvas.</pre></div>
-  <div><h2>What was drawn, as the server draws it</h2><canvas id="result" width="1" height="1"></canvas></div>
+  <div><h2>What the save tool received</h2><pre id="saved">Press Done in the canvas, or give a picture.</pre></div>
+  <div><h2>What was drawn, as the server draws it, or the picture it got</h2><canvas id="result" width="1" height="1"></canvas></div>
   <div><h2>Messages from the page</h2><pre id="log"></pre></div>
 </div>
 <script>
@@ -53,6 +54,7 @@ let picture = null;   // { mimeType, data, width, height }
 let imageId = "a1";   // a picture the user drops is another sheet, with its own drawing
 let config = null;
 const savedStrokes = {};  // what each sheet last saved: the page reads it back, as from a server
+let given = null;         // the picture given in picture mode, { mimeType, data }: shown again when the page is opened again
 let mode = "inline";
 
 function sample() {
@@ -79,7 +81,11 @@ function open() {
   picture ??= sample();
   mode = "inline"; frame.className = ""; $("log").textContent = "";
   const sketch = $("mode").value === "sketch";
-  config = sketch
+  config = $("mode").value === "picture"
+    ? { version: 1, mode: "picture", maxWidth: 1024, maxHeight: 1024,
+        imageTool: { name: "given_picture", arguments: { picture_id: "p1" } },
+        saveTool: { name: "save_picture", arguments: { picture_id: "p1" } } }
+    : sketch
     ? { version: 1, mode: "sketch", width: 768, height: 768, saveTool: { name: "save_sketch", arguments: { sketch_id: "s1" } },
         strokesResource: "playground://strokes/s1" }
     : { version: 1, mode: "mask", width: picture.width, height: picture.height,
@@ -101,7 +107,7 @@ function toolResult() {
 // The same drawing a server does (python/mcp_canvas/strokes.py, src/server/strokes.ts):
 // each region on a sheet of its own, then all of them on one picture.
 function draw(text) {
-  const c = $("result"); c.width = config.width; c.height = config.height;
+  const c = $("result"); c.width = config.width; c.height = config.height; c.className = "";
   const g = c.getContext("2d");
   const sketch = config.mode === "sketch";
   g.fillStyle = sketch ? "#fff" : "#000"; g.fillRect(0, 0, c.width, c.height);
@@ -132,6 +138,16 @@ function draw(text) {
     }
     g.drawImage(sheet, 0, 0);
   }
+}
+
+// The picture the save tool got in picture mode, as a server would open it.
+function showPicture(picture) {
+  const img = new Image();
+  img.onload = () => {
+    const c = $("result"); c.width = img.naturalWidth; c.height = img.naturalHeight; c.className = "picture";
+    c.getContext("2d").drawImage(img, 0, 0);
+  };
+  img.src = "data:" + picture.mimeType + ";base64," + picture.data;
 }
 
 const send = (message) => frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
@@ -170,6 +186,14 @@ window.addEventListener("message", (event) => {
   } else if (msg.method === "tools/call") {
     if (msg.params.name === "canvas_image") {
       answer({ content: [{ type: "text", text: "{}" }, { type: "image", mimeType: picture.mimeType, data: picture.data }] });
+    } else if (msg.params.name === "given_picture") {
+      answer({ content: [{ type: "text", text: "{}" }, ...(given ? [{ type: "image", ...given }] : [])] });
+    } else if (msg.params.name === "save_picture") {
+      given = msg.params.arguments.picture;
+      const short = { ...msg.params.arguments, picture: { ...given, data: given.data.slice(0, 60) + "… (" + given.data.length + " characters of base64)" } };
+      $("saved").textContent = JSON.stringify({ ...msg.params, arguments: short }, null, 2);
+      showPicture(given);
+      answer({ content: [{ type: "text", text: JSON.stringify({ message: "Saved: " + given.mimeType + ", " + Math.round(given.data.length * 3 / 4096) + " KB." }) }] });
     } else {
       $("saved").textContent = JSON.stringify(msg.params, null, 2);
       const strokes = msg.params.arguments.strokes;

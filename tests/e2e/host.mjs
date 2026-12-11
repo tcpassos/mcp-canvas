@@ -1,6 +1,9 @@
 // A stand-in for a chat program: it frames the built page and answers the MCP Apps
-// messages the page sends, recording them for the test to read.
+// messages the page sends, recording them for the test to read. `options.sandbox` frames
+// the page as a chat program does, with no origin of its own; `options.csp` is the
+// policy such a frame gives the page.
 export function hostHtml(pageHtml, options) {
+  if (options.csp) pageHtml = pageHtml.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="${options.csp}">`);
   const script = `
     const options = ${JSON.stringify(options)};
     const frame = document.getElementById("app");
@@ -41,5 +44,5 @@ export function hostHtml(pageHtml, options) {
   return `<!doctype html><html><body style="margin:0;background:#1f2937">
     <style>#app{width:min(700px,100vw);height:300px;border:0;background:#fff;display:block}
            #app.fullscreen{position:fixed;inset:0;width:100vw;height:100vh !important}</style>
-    <iframe id="app"></iframe><script>${script}</script></body></html>`;
+    <iframe id="app"${options.sandbox ? ' sandbox="allow-scripts"' : ""}></iframe><script>${script}</script></body></html>`;
 }

@@ -1,14 +1,16 @@
 /**
  * mcp-canvas for a Node MCP server: the page, the config it reads, and the strokes it
- * sends back turned into images. No dependencies.
+ * sends back turned into images. In picture mode it sends back the file of the
+ * picture the user gave, as it is. No dependencies.
  */
 import { readFileSync } from "node:fs";
 
 export {
-  CONFIG_KEY, type CanvasConfigMessage, ConfigError, type InlineImage, type Labels, REGIONS_MAX, TOOL_IDS, type ToolId,
+  CONFIG_KEY, type CanvasConfigMessage, ConfigError, type InlineImage, type Labels,
+  type PictureConfigMessage, REGIONS_MAX, TOOL_IDS, type ToolId,
 } from "../core/config.js";
 export type { Size } from "../core/geometry.js";
-export { canvasConfig, type CanvasConfigOptions, toolResult } from "./config.js";
+export { canvasConfig, type CanvasConfigOptions, type PictureConfigOptions, toolResult } from "./config.js";
 export { encodePng } from "./png.js";
 export {
   CANVAS_MAX_SIDE, canvasSize, type DrawOptions, drawMask, drawRegions, drawSketch, type GrayImage, StrokeError,

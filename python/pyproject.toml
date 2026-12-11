@@ -1,7 +1,7 @@
 [project]
 name = "mcp-canvas"
 version = "0.1.0"
-description = "A light image canvas (mask painting, sketching) as an MCP App: the page and the Python side."
+description = "A light page for pictures in a chat, as an MCP App (paint a mask, sketch, give a picture): the page and the Python side."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

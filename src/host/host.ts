@@ -51,6 +51,11 @@ export interface Host {
   notifySize(size: Size): void;
 }
 
+/** What went wrong, in words to show the user. */
+export function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** What a tool answered: its structured content, or its first JSON text block. */
 export function payload(result: ToolResult): Record<string, unknown> {
   if (result.isError) {

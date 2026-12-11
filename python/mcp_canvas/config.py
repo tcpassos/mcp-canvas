@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 #: The key the config travels under, in `_meta` and in the tool's JSON text.
 CONFIG_KEY = "mcp-canvas"
@@ -14,12 +15,16 @@ REGIONS_MAX = 6
 
 
 def canvas_config(
-    mode: Literal["mask", "sketch"],
-    width: int,
-    height: int,
+    mode: Literal["mask", "sketch", "picture"],
+    width: int | None = None,
+    height: int | None = None,
     *,
     save_tool: str,
     save_arguments: dict[str, Any] | None = None,
+    max_width: int | None = None,
+    max_height: int | None = None,
+    picture_argument: str = "picture",
+    save_url: str | None = None,
     image: bytes | None = None,
     image_mime: str = "image/jpeg",
     image_tool: str | None = None,
@@ -57,9 +62,53 @@ def canvas_config(
     them add regions, `{"names": [...]}` to open with these, `"max"` for how many
     there can be. The save tool then gets one line per region; read it with
     `draw_regions`.
+
+    With the mode `picture` the user does not draw: they give a picture of their own
+    (a file, a paste, a drop), for a server that needs one from them. There is no
+    canvas, so no `width` and `height`: `max_width` and `max_height` are the pixels
+    the picture is shrunk to fit inside, its shape kept (a smaller one comes as it is).
+    As soon as a picture is given the page calls `save_tool` with `save_arguments`
+    plus the picture under `picture_argument`, as `{"mimeType": ..., "data": ...}` with
+    the file in base64: a PNG when part of the picture is transparent, a JPEG
+    otherwise. `read_picture` opens it. `image` and `image_tool` are, as in the other
+    modes, the picture the page opens with: here the one already given, if any.
+
+    `save_url` (a picture only) is an https or http URL the page sends the file to
+    first, as the body of a POST. Its answer is read as the save tool's. The save tool
+    is called only when the request cannot be made at all, which is the case wherever
+    the chat program does not let the page connect to that host.
     """
-    if mode not in ("mask", "sketch"):
-        raise ValueError("mode must be mask or sketch")
+    if mode not in ("mask", "sketch", "picture"):
+        raise ValueError("mode must be mask, sketch or picture")
+    if mode == "picture":
+        drawing = {"width": width, "height": height, "tools": tools, "brush": brush, "regions": regions,
+                   "strokes_resource": strokes_resource,
+                   "strokes_argument": None if strokes_argument == "strokes" else strokes_argument}
+        for name, value in drawing.items():
+            if value is not None:
+                raise ValueError(f"{name} is not for a picture")
+        if max_width is None or max_height is None:
+            raise ValueError("a picture needs max_width and max_height")
+        if save_url is not None:
+            address = urlsplit(save_url)
+            if address.scheme not in ("https", "http") or not address.netloc:
+                raise ValueError("save_url must be an https or http URL")
+        config: dict[str, Any] = {
+            "version": 1, "mode": mode, "maxWidth": int(max_width), "maxHeight": int(max_height),
+            "saveTool": {"name": save_tool, "arguments": dict(save_arguments or {})},
+        }
+        if picture_argument != "picture":
+            config["pictureArgument"] = picture_argument
+        if save_url is not None:
+            config["saveUrl"] = save_url
+        return _with_picture_and_labels(config, image, image_mime, image_tool, image_arguments, hint, saved)
+    given = {"max_width": max_width, "max_height": max_height, "save_url": save_url,
+             "picture_argument": None if picture_argument == "picture" else picture_argument}
+    for name, value in given.items():
+        if value is not None:
+            raise ValueError(f"{name} is for a picture")
+    if width is None or height is None:
+        raise ValueError("a mask or a sketch needs width and height")
     if mode == "mask" and image is None and image_tool is None:
         raise ValueError("a mask needs image or image_tool")
     if tools is not None and (not tools or any(tool not in TOOLS for tool in tools)):
@@ -68,7 +117,7 @@ def canvas_config(
         raise ValueError("regions are for a mask")
     _check_brush(brush)
     _check_regions(regions)
-    config: dict[str, Any] = {
+    config = {
         "version": 1, "mode": mode, "width": int(width), "height": int(height),
         "saveTool": {"name": save_tool, "arguments": dict(save_arguments or {})},
     }
@@ -76,6 +125,20 @@ def canvas_config(
         config["strokesArgument"] = strokes_argument
     if strokes_resource:
         config["strokesResource"] = strokes_resource
+    _with_picture_and_labels(config, image, image_mime, image_tool, image_arguments, hint, saved)
+    if tools is not None:
+        config["tools"] = list(tools)
+    if brush is not None:
+        config["brush"] = dict(brush)
+    if regions is not None:
+        config["regions"] = dict(regions)
+    return config
+
+
+def _with_picture_and_labels(config: dict[str, Any], image: bytes | None, image_mime: str, image_tool: str | None,
+                             image_arguments: dict[str, Any] | None, hint: str | None,
+                             saved: str | None) -> dict[str, Any]:
+    """Adds to `config` what every mode has: the picture the page opens with, and the labels."""
     if image is not None:
         config["image"] = {"mimeType": image_mime, "data": base64.b64encode(image).decode("ascii")}
     if image_tool is not None:
@@ -83,12 +146,6 @@ def canvas_config(
     labels = {key: value for key, value in (("hint", hint), ("saved", saved)) if value}
     if labels:
         config["labels"] = labels
-    if tools is not None:
-        config["tools"] = list(tools)
-    if brush is not None:
-        config["brush"] = dict(brush)
-    if regions is not None:
-        config["regions"] = dict(regions)
     return config
 
 

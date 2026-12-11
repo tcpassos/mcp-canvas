@@ -41,6 +41,10 @@ export interface Dom {
   readonly zoomMenu: HTMLElement;
   readonly expand: HTMLButtonElement;
   readonly done: HTMLButtonElement;
+  readonly give: HTMLElement;
+  readonly given: HTMLImageElement;
+  readonly choose: HTMLButtonElement;
+  readonly file: HTMLInputElement;
 }
 
 function find<T extends HTMLElement>(root: Document, id: string, kind: new () => T): T {
@@ -95,5 +99,9 @@ export function findDom(root: Document = document): Dom {
     zoomMenu: any("zoom-menu"),
     expand: button("expand"),
     done: button("done"),
+    give: any("give"),
+    given: find(root, "given", HTMLImageElement),
+    choose: button("choose"),
+    file: input("file"),
   };
 }

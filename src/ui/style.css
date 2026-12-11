@@ -59,9 +59,10 @@ body.full #app { height: 100vh; grid-template-rows: 48px minmax(0, 1fr) 28px; }
              background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
 #zoom-menu button { padding: 6px 8px; border-radius: 6px; text-align: left; }
 #zoom-menu button:hover { background: var(--line); }
-#done { background: var(--accent); color: var(--accent-ink); font-weight: 600; padding: 0 18px;
-        height: 34px; border-radius: 17px; margin-left: 6px; }
-#done:hover:not(:disabled) { filter: brightness(1.08); }
+#done, #choose { background: var(--accent); color: var(--accent-ink); font-weight: 600; padding: 0 18px;
+        height: 34px; border-radius: 17px; }
+#done { margin-left: 6px; }
+#done:hover:not(:disabled), #choose:hover { filter: brightness(1.08); }
 
 #rail { grid-area: rail; background: var(--panel); border-right: 1px solid var(--line);
         display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; }
@@ -99,6 +100,12 @@ body.peek #paint, body.peek #ants { visibility: hidden; }
                  pointer-events: none; transition: opacity .3s; }
 #stage #status.error { color: var(--error); }
 #stage #status.quiet { opacity: 0; }
+
+/* Picture mode: the picture the user gave, the button to choose one, and the status under them. */
+#give { display: grid; justify-items: center; gap: 12px; padding: 16px 12px 6px; background: var(--bg); }
+#give.over { outline: 2px dashed var(--accent); outline-offset: -6px; }
+#given { max-width: 100%; max-height: 420px; box-shadow: var(--frame-shadow);
+         background: repeating-conic-gradient(var(--check-a) 0 25%, var(--check-b) 0 50%) 0 0 / 16px 16px; }
 
 #side { grid-area: side; background: var(--panel); border-left: 1px solid var(--line); padding: 12px; overflow: auto; }
 #side h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }

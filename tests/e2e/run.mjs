@@ -2,6 +2,7 @@
 // program. Run `npm run build` first. Needs Playwright with Chromium.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -608,6 +609,273 @@ await scenario("says what went wrong when the tool failed or sent no config", {
   assert.equal(await app.locator("#app").isHidden(), true);
 });
 
+// ---- Picture mode: the user gives a picture, the page shrinks it and hands it over ----
+
+// The server a `saveUrl` points at. It keeps what is posted to it, and refuses under /refuse.
+const posts = [];
+const web = createServer((request, response) => {
+  // The page in a chat program's frame has no origin, and its POST is asked about first.
+  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type" };
+  if (request.method === "OPTIONS") return void response.writeHead(204, cors).end();
+  const chunks = [];
+  request.on("data", (chunk) => chunks.push(chunk));
+  request.on("end", () => {
+    posts.push({ path: request.url, method: request.method, type: request.headers["content-type"], body: Buffer.concat(chunks) });
+    const refused = request.url.startsWith("/refuse");
+    response.writeHead(refused ? 413 : 200, { ...cors, "Content-Type": "application/json" });
+    response.end(JSON.stringify(refused ? { error: "This server takes no picture today." } : { message: "Picture stored." }));
+  });
+});
+await new Promise((resolve) => web.listen(0, "127.0.0.1", resolve));
+const webUrl = `http://127.0.0.1:${web.address().port}`;
+// An address nothing answers at: a port that was open a moment ago.
+const closed = createServer();
+await new Promise((resolve) => closed.listen(0, "127.0.0.1", resolve));
+const goneUrl = `http://127.0.0.1:${closed.address().port}/gone`;
+await new Promise((resolve) => closed.close(resolve));
+
+// Pictures are made and looked at in a page of their own.
+const studio = await browser.newPage();
+/** A PNG whose left half is one colour and right half another; "transparent" is a colour too. */
+const png = async (width, height, left, right) => Buffer.from(await studio.evaluate(([width, height, left, right]) => {
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  const ctx = canvas.getContext("2d");
+  for (const [colour, x] of [[left, 0], [right, width / 2]]) {
+    if (colour === "transparent") continue;
+    ctx.fillStyle = colour;
+    ctx.fillRect(x, 0, width / 2, height);
+  }
+  return canvas.toDataURL("image/png").split(",")[1];
+}, [width, height, left, right]), "base64");
+/** A JPEG of 300 by 100 whose EXIF says to show it turned a quarter: upright it is 100 by 300. */
+const turnedJpeg = async () => {
+  const plain = Buffer.from(await studio.evaluate(() => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 300, height: 100 });
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#00f";
+    ctx.fillRect(0, 0, 300, 100);
+    return canvas.toDataURL("image/jpeg").split(",")[1];
+  }), "base64");
+  const tiff = [0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]; // orientation 6
+  const exif = Buffer.from([0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff]);
+  return Buffer.concat([plain.subarray(0, 2), exif, plain.subarray(2)]);
+};
+const STARTS = { "image/jpeg": [0xff, 0xd8, 0xff], "image/png": [0x89, 0x50, 0x4e, 0x47] };
+/** What a file the page sent is: its size, and its colour (red, green, blue, alpha) at each of `points`. */
+const look = async (file, type, points = []) => {
+  assert.deepEqual([...file.subarray(0, STARTS[type].length)], STARTS[type], `it is an ${type} file`);
+  return await studio.evaluate(async ([base64, type, points]) => {
+    const bitmap = await createImageBitmap(await (await fetch(`data:${type};base64,${base64}`)).blob(), { premultiplyAlpha: "none" });
+    const canvas = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height });
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    return { width: bitmap.width, height: bitmap.height, colours: points.map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]) };
+  }, [file.toString("base64"), type, points]);
+};
+/** The same for what the save tool got: `{ mimeType, data }`. */
+const lookAt = (picture, points) => {
+  assert.deepEqual(Object.keys(picture).sort(), ["data", "mimeType"]);
+  assert.match(picture.data, BASE64, "base64 with no data: in front");
+  return look(Buffer.from(picture.data, "base64"), picture.mimeType, points);
+};
+const colour = (actual, expected, what) => expected.forEach((value, index) => near(actual[index], value, 12, `${what}: ${actual}`));
+
+const pictureConfig = (extra = {}) => ({
+  version: 1, mode: "picture", maxWidth: 320, maxHeight: 320,
+  saveTool: { name: "save_picture", arguments: { picture_id: "p1" } }, ...extra,
+});
+const give = (app, buffer, name = "photo.png", mimeType = "image/png") => app.locator("#file").setInputFiles({ name, mimeType, buffer });
+const callsOf = (page, name) => page.evaluate((call) => window.calls.filter((made) => made === call).length, `tools/call:${name}`);
+const postsTo = (path) => posts.filter((post) => post.path === path);
+const BASE64 = /^[A-Za-z0-9+/]+=*$/;
+const lastSaved = (page) => page.evaluate(() => window.saved.arguments.picture);
+
+await scenario("picture: a file is shrunk to the box and posted to saveUrl, and the save tool is not called", {
+  toolResult: meta(pictureConfig({ saveUrl: `${webUrl}/store/a`, labels: { hint: "Give the photo to work on." } })), sandbox: true,
+}, async ({ page, app }) => {
+  await app.locator("#give").waitFor();
+  assert.equal(await app.locator("#status").innerText(), "Give the photo to work on.");
+  assert.equal(await app.locator("#app").isHidden(), true, "there are no drawing tools");
+  assert.equal(await app.locator("#given").isHidden(), true);
+  assert.equal(await app.locator("#file").getAttribute("accept"), "image/png,image/jpeg,image/webp");
+  await give(app, await png(800, 600, "#f00", "#00f"));
+  await app.locator("#status", { hasText: "Picture stored." }).waitFor();
+  assert.equal(await app.locator("#given").isVisible(), true, "the picture is shown");
+  const [post, ...more] = postsTo("/store/a");
+  assert.equal(more.length, 0, "it is posted once");
+  assert.deepEqual([post.method, post.type], ["POST", "image/jpeg"]);
+  const sent = await look(post.body, "image/jpeg", [[80, 120], [240, 120]]);
+  assert.deepEqual([sent.width, sent.height], [320, 240], "shrunk to fit the box, shape kept");
+  colour(sent.colours[0], [255, 0, 0], "left half");
+  colour(sent.colours[1], [0, 0, 255], "right half");
+  assert.equal(await callsOf(page, "save_picture"), 0, "the save tool is not called");
+});
+
+await scenario("picture: one with something transparent in it is posted as a PNG, shrunk all the same", {
+  toolResult: meta(pictureConfig({ saveUrl: `${webUrl}/store/png` })), sandbox: true,
+}, async ({ page, app }) => {
+  await app.locator("#give").waitFor();
+  await give(app, await png(800, 400, "transparent", "#00f"));
+  await app.locator("#status", { hasText: "Picture stored." }).waitFor();
+  const [post] = postsTo("/store/png");
+  assert.equal(post.type, "image/png");
+  const sent = await look(post.body, "image/png", [[80, 80], [240, 80]]);
+  assert.deepEqual([sent.width, sent.height], [320, 160]);
+  assert.equal(sent.colours[0][3], 0, "the transparent half");
+  colour(sent.colours[1], [0, 0, 255, 255], "the painted half");
+  assert.equal(await callsOf(page, "save_picture"), 0);
+});
+
+await scenario("picture: where the frame may not connect to saveUrl, the save tool gets the picture as base64", {
+  toolResult: meta(pictureConfig({ saveUrl: `${webUrl}/store/b`, pictureArgument: "photo" })), sandbox: true, csp: "connect-src 'none'",
+}, async ({ page, app }) => {
+  await app.locator("#give").waitFor();
+  await give(app, await png(800, 600, "#f00", "#00f"));
+  await app.locator("#status", { hasText: "Area saved." }).waitFor();
+  assert.equal(postsTo("/store/b").length, 0, "nothing reached the server");
+  const saved = await page.evaluate(() => window.saved);
+  assert.equal(saved.name, "save_picture");
+  assert.deepEqual(Object.keys(saved.arguments).sort(), ["photo", "picture_id"]);
+  assert.equal(saved.arguments.picture_id, "p1");
+  assert.equal(saved.arguments.photo.mimeType, "image/jpeg", "nothing in it is transparent");
+  const sent = await lookAt(saved.arguments.photo);
+  assert.deepEqual([sent.width, sent.height], [320, 240]);
+});
+
+await scenario("picture: where nothing answers at saveUrl, the save tool is called too", {
+  toolResult: meta(pictureConfig({ saveUrl: goneUrl })),
+}, async ({ page, app }) => {
+  await app.locator("#give").waitFor();
+  await give(app, await png(800, 600, "#f00", "#00f"));
+  await app.locator("#status", { hasText: "Area saved." }).waitFor();
+  assert.equal((await lookAt(await lastSaved(page))).width, 320);
+  assert.equal(await callsOf(page, "save_picture"), 1);
+});
+
+await scenario("picture: a refusal from saveUrl is shown, and the save tool is not called instead", {
+  toolResult: meta(pictureConfig({ saveUrl: `${webUrl}/refuse/c` })),
+}, async ({ page, app }) => {
+  await app.locator("#give").waitFor();
+  await give(app, await png(800, 600, "#f00", "#00f"));
+  await app.locator("#status.error", { hasText: "Could not save: This server takes no picture today." }).waitFor();
+  assert.equal(postsTo("/refuse/c").length, 1);
+  assert.equal(await callsOf(page, "save_picture"), 0);
+});
+
+await scenario("picture: a file that is not a picture is refused", { toolResult: meta(pictureConfig()) }, async ({ page, app }) => {
+  await app.locator("#give").waitFor();
+  await give(app, Buffer.from("not a picture"), "notes.txt", "text/plain");
+  await app.locator("#status.error", { hasText: "That is not a picture" }).waitFor();
+  await give(app, Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"), "drawing.svg", "image/svg+xml");
+  await app.locator("#status.error", { hasText: "PNG, JPEG or WebP" }).waitFor();
+  await give(app, Buffer.from("these bytes are no PNG"), "broken.png");
+  await app.locator("#status.error", { hasText: "Could not read that picture" }).waitFor();
+  assert.equal(await app.locator("#given").isHidden(), true);
+  assert.equal(await callsOf(page, "save_picture"), 0, "nothing was sent");
+});
+
+await scenario("picture: the one already stored is shown as the page opens", {
+  toolResult: meta(pictureConfig({ image })),
+}, async ({ page, app }) => {
+  await app.locator("#status", { hasText: "This is the picture you gave" }).waitFor();
+  assert.equal(await app.locator("#given").isVisible(), true);
+  assert.equal(await app.locator("#given").getAttribute("src"), `data:image/png;base64,${PIXEL}`);
+  assert.equal(await app.locator("#choose").innerText(), "Choose another");
+  assert.equal(await page.evaluate(() => window.calls.some((call) => call.startsWith("tools/call"))), false, "showing it saves nothing");
+});
+
+await scenario("picture: the stored one is fetched with imageTool when _meta is dropped", {
+  toolResult: { content: [{ type: "text", text: JSON.stringify({ "mcp-canvas": pictureConfig({ imageTool: { name: "canvas_image" } }) }) }] },
+}, async ({ page, app }) => {
+  await app.locator("#status", { hasText: "This is the picture you gave" }).waitFor();
+  assert.match(await app.locator("#given").getAttribute("src"), /^data:image\/png;base64,/);
+  assert.equal(await callsOf(page, "canvas_image"), 1);
+});
+
+await scenario("picture: an imageTool that fails is left out, and a save that fails is said", {
+  toolResult: meta(pictureConfig({ imageTool: { name: "given_picture" } })),
+  saveAnswer: { isError: true, content: [{ type: "text", text: "the disk is full" }] },
+}, async ({ page, app }) => {
+  await app.locator("#status", { hasText: "Choose a picture, or paste or drop one here." }).waitFor();
+  assert.equal(await callsOf(page, "given_picture"), 1);
+  assert.equal(await app.locator("#given").isHidden(), true);
+  assert.equal(await app.locator("#status.error").count(), 0, "nothing is said about it");
+  await give(app, await png(100, 100, "#f00", "#00f"));
+  await app.locator("#status.error", { hasText: "Could not save: the disk is full" }).waitFor();
+});
+
+await scenario("picture: a second one is saved again; a small one is not enlarged, and what is transparent stays so, in a PNG", {
+  toolResult: meta(pictureConfig({ labels: { saved: "Got it." } })),
+  saveAnswer: { content: [{ type: "text", text: "{}" }] },
+}, async ({ page, app }) => {
+  await app.locator("#give").waitFor();
+  await give(app, await png(800, 600, "#f00", "#00f"));
+  await page.waitForFunction(() => window.calls.filter((call) => call === "tools/call:save_picture").length === 1);
+  await app.locator("#status", { hasText: "Got it." }).waitFor();
+  const first = await lastSaved(page);
+  assert.equal(first.mimeType, "image/jpeg");
+  await give(app, await png(200, 100, "transparent", "#0a0"));
+  await page.waitForFunction(() => window.calls.filter((call) => call === "tools/call:save_picture").length === 2);
+  await app.locator("#status", { hasText: "Got it." }).waitFor();
+  const second = await lastSaved(page);
+  assert.equal(second.mimeType, "image/png");
+  const sent = await lookAt(second, [[50, 50], [150, 50]]);
+  assert.deepEqual([sent.width, sent.height], [200, 100], "its own size");
+  assert.equal(sent.colours[0][3], 0, "the transparent half");
+  colour(sent.colours[1], [0, 170, 0, 255], "the painted half");
+  const shown = await app.locator("#given").evaluate((img) => [img.naturalWidth, img.naturalHeight]);
+  assert.deepEqual(shown, [200, 100], "the second picture replaced the first on the page");
+});
+
+await scenario("picture: turned the way its EXIF says", { toolResult: meta(pictureConfig()) }, async ({ page, app }) => {
+  await app.locator("#give").waitFor();
+  await give(app, await turnedJpeg(), "photo.jpg", "image/jpeg");
+  await page.waitForFunction(() => window.saved !== null);
+  const sent = await lookAt(await lastSaved(page));
+  assert.deepEqual([sent.width, sent.height], [100, 300]);
+});
+
+await scenario("picture: pasted or dropped, it is taken the same way", { toolResult: meta(pictureConfig()) }, async ({ page, app }) => {
+  await app.locator("#give").waitFor();
+  const hand = (how, bytes, type) => app.locator("body").evaluate((body, [how, bytes, type]) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], "photo", { type }));
+    body.dispatchEvent(how === "paste"
+      ? new ClipboardEvent("paste", { clipboardData: data, bubbles: true })
+      : new DragEvent("drop", { dataTransfer: data, bubbles: true }));
+  }, [how, [...bytes], type]);
+  await hand("paste", await png(640, 320, "#f00", "#00f"), "image/png");
+  await page.waitForFunction(() => window.calls.filter((call) => call === "tools/call:save_picture").length === 1);
+  assert.equal((await lookAt(await lastSaved(page))).height, 160);
+  await hand("drop", await png(320, 640, "#f00", "#00f"), "image/png");
+  await page.waitForFunction(() => window.calls.filter((call) => call === "tools/call:save_picture").length === 2);
+  assert.equal((await lookAt(await lastSaved(page))).width, 160);
+  await hand("drop", Buffer.from("words"), "text/plain");
+  await app.locator("#status.error", { hasText: "That is not a picture" }).waitFor();
+});
+
+await scenario("picture, narrow as on a phone: the picture and the button fit, and the chat is told the height", {
+  narrow: true, toolResult: meta(pictureConfig({ maxWidth: 2048, maxHeight: 2048 })),
+}, async ({ page, app }) => {
+  await app.locator("#give").waitFor();
+  await page.waitForFunction(() => document.getElementById("app").offsetHeight < 200);
+  near((await page.locator("iframe").boundingBox()).height, (await box(app, "#give")).height, 1, "before a picture the frame is only as tall as the button and the hint");
+  await give(app, await png(1600, 1200, "#f00", "#00f"));
+  await app.locator("#status", { hasText: "Area saved." }).waitFor();
+  await page.waitForFunction(() => document.getElementById("app").offsetHeight > 300);
+  const outer = await page.locator("iframe").boundingBox();
+  for (const selector of ["#given", "#choose", "#status"]) {
+    const place = await box(app, selector);
+    assert.ok(place && place.x >= 0 && place.x + place.width <= 390, `${selector} is inside the window`);
+    assert.ok(place.y + place.height <= outer.y + outer.height + 1, `${selector} is inside the frame the chat sized`);
+  }
+  const shown = await box(app, "#given");
+  near(shown.width / shown.height, 4 / 3, 0.01, "shape kept");
+  near(outer.height, (await box(app, "#give")).height, 1, "the frame is as tall as what is in it");
+});
+
+await studio.close();
+web.close();
 await browser.close();
 if (failures) {
   console.log(`${failures} failed`);

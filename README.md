@@ -1,9 +1,11 @@
 # mcp-canvas
 
-A light canvas for a chat: the user paints an area of a picture, or draws on a blank
-sheet, inside the conversation, and your MCP server gets what they drew. It is an
+A light page for pictures in a chat: the user paints an area of a picture, draws on a blank
+sheet, or gives a picture of their own, inside the conversation, and your MCP server
+gets what they drew or gave. It is an
 [MCP App](https://modelcontextprotocol.io/extensions/apps/overview): one HTML file of
-about 50 KB, with no dependencies and no network access, that any MCP server can serve.
+about 60 KB, with no dependencies, that any MCP server can serve. It uses no network,
+unless you give it a `saveUrl` to send the user's picture to.
 
 **[Try it in the browser](https://tcpassos.github.io/mcp-canvas/)**: the page with a
 stand-in chat around it, nothing to install.
@@ -28,6 +30,8 @@ stand-in chat around it, nothing to install.
   fingers). The whole window, in chat programs that offer it.
 - On a sketch: a pen, outlined shapes, and a picture under the sheet to trace over
   (sent by your server, or pasted or dropped by the user).
+- A picture from the user, when your server needs one: chosen as a file, pasted or
+  dropped, shrunk by the page to the size you ask for, and saved at once.
 - Mouse, pen and touch; a layout of its own on a narrow screen.
 - No button to remember: with a mouse, what is drawn is saved when the pointer goes back
   to the chat, once for each change. A Done button appears where that cannot work: on
@@ -43,8 +47,8 @@ stand-in chat around it, nothing to install.
 
 Your server picks which of the tools are offered.
 
-What it is for: inpainting masks and pose or layout sketches for image models, driven
-from a chat. It was taken out of [easel](https://github.com/tcpassos/easel).
+What it is for: inpainting masks and pose or layout sketches for image models, and any
+server that needs the user to mark, draw or hand over a picture, driven from a chat. It was taken out of [easel](https://github.com/tcpassos/easel).
 
 ## How it works
 
@@ -97,6 +101,8 @@ def save_mask(image_id: str, strokes: str) -> str:
 `canvas_config` also takes `tools=[...]` (which tools, in which order),
 `brush={"size": ..., "min": ..., "max": ...}` and `regions={"names": [...]}`; with
 regions, `draw_regions` gives one mask per region and `draw_mask` all of them as one.
+With the mode `"picture"` the user gives a picture instead of drawing, and `read_picture`
+opens what the save tool gets: see [A picture from the user](#a-picture-from-the-user).
 [`examples/server.py`](examples/server.py) is a complete server to run and copy from.
 
 ## Use it from TypeScript (Node)
@@ -142,6 +148,8 @@ server.registerTool("save_mask", {
 `drawMask`, `drawRegions` and `drawSketch` give one byte per pixel; `encodePng` makes a
 PNG file of it. `canvasConfig` also takes `tools`, `brush` and `regions`. The package does not read or shrink pictures: use the image library you already
 have, and `canvasSize` for the size to shrink to.
+With `mode: "picture"` the user gives a picture instead of drawing: see
+[A picture from the user](#a-picture-from-the-user).
 [`examples/server.ts`](examples/server.ts) is a complete server.
 
 ## Use it from another language
@@ -161,6 +169,9 @@ from a build) with the MIME type `text/html;profile=mcp-app`, and send a config:
 }
 ```
 
+`mode` is `mask`, `sketch` or `picture`. This is the config of the two where the user
+draws; [`picture`](#a-picture-from-the-user) has a few fields of its own.
+
 Optional, all of them:
 
 | | |
@@ -168,7 +179,7 @@ Optional, all of them:
 | `tools` | Which tools are offered and in which order, among `brush`, `eraser`, `rect`, `ellipse`, `lasso`, `fill`, `move`. Default: all that suit the mode. |
 | `brush` | `{ "size", "min", "max" }` in canvas pixels. Default: sized against the canvas. |
 | `regions` | A mask only. `{}` lets the user add named regions; `{ "names": ["hair", "coat"] }` opens with these; `"max"` is how many there can be (6 at most). Without it there is one mask and no list of regions. |
-| `image`, `imageTool` on a sketch | A picture shown faintly under the sheet, to trace over. |
+| `image`, `imageTool` on a sketch | The picture the page opens with is optional there: shown faintly under the sheet, to trace over. |
 | `strokesArgument` | The name of the argument the text goes in. Default `strokes`. |
 | `strokesResource` | The URI of a resource of your server whose text is what the save tool last got for this sheet (empty when nothing). The page reads it as it opens, when the browser kept no drawing, and puts it back on the sheet. With it, keep the text your save tool gets. |
 
@@ -215,13 +226,122 @@ The save tool may answer with JSON `{"message": "…"}` to show the user, or
 When the user clears a sheet that was saved, the save tool is called once more with
 empty `strokes`: forget what you had for it.
 
+## A picture from the user
+
+For a server that needs a picture from the user: to edit it, to use as a reference, to
+attach to a record. With the mode `picture` the page has no sheet and no tools: it has a
+button to choose a file, and a picture can be pasted or dropped on it too. As soon as
+the user gives one the page shows it and saves it; there is no Done. Another picture
+replaces the first and is saved again.
+
+```json
+{
+  "version": 1,
+  "mode": "picture",
+  "maxWidth": 1024, "maxHeight": 1024,
+  "saveTool": { "name": "save_picture", "arguments": { "picture_id": "p1" } },
+  "imageTool": { "name": "given_picture", "arguments": { "picture_id": "p1" } },
+  "labels": { "hint": "Give the photo to start from." }
+}
+```
+
+There is no canvas in this mode, so no `width` and `height`, and none of the fields
+about drawing (`tools`, `brush`, `regions`, `strokesArgument`, `strokesResource`): the
+page does not read them, and `canvas_config` and `canvasConfig` refuse them. It has
+these instead:
+
+| | |
+|---|---|
+| `maxWidth`, `maxHeight` | Required. The picture is shrunk to fit inside these pixels, its shape kept. A smaller one is sent as it is. |
+| `pictureArgument` | The name of the argument the picture goes in. Default `picture`. |
+| `saveUrl` | An `https` or `http` URL the page sends the picture to first, without going through the chat program: see below. |
+
+`saveTool`, `image`, `imageTool` and `labels` are as in the other modes. `image` and
+`imageTool` are the picture the page opens with: here, the one the user already gave,
+so that they see it when the chat program shows the page again. An `imageTool` that
+fails, or answers with no image, means none was given yet.
+
+**What the page takes.** PNG, JPEG and WebP files of 40 MB at most. Anything else is
+refused with a line to the user. These are the page's own limits, not settings.
+
+**What comes back.** The picture, turned the way its EXIF says and shrunk when it is
+larger than asked, changed as little as can be: a PNG when any of it is transparent,
+with what is transparent kept so; a JPEG (quality 0.9) otherwise. What to do with
+transparency is up to your server. The save tool is called with its `arguments` plus
+the picture, in the same shape as `image` in a config: the MIME type and the file in
+base64, with no `data:` in front:
+
+```json
+{ "picture_id": "p1", "picture": { "mimeType": "image/jpeg", "data": "/9j/4AAQSkZJRgABAQ…" } }
+```
+
+It answers as in the other modes, with `{"message": "…"}` or `{"error": "…"}`.
+
+```python
+config = mcp_canvas.canvas_config(
+    "picture", max_width=1024, max_height=1024,
+    image_tool="given_picture", image_arguments={"picture_id": picture_id},
+    save_tool="save_picture", save_arguments={"picture_id": picture_id})
+
+@mcp.tool(meta={"ui": {"visibility": ["app"]}}, structured_output=False)
+def save_picture(picture_id: str, picture: dict[str, str]) -> str:
+    image = mcp_canvas.read_picture(picture)   # a PIL image, RGBA when it came as a PNG
+    ...
+    return json.dumps({"message": "Picture saved. Now say what to do with it."})
+```
+
+In TypeScript `canvasConfig({ mode: "picture", maxWidth, maxHeight, saveTool, … })` takes
+the same fields, and `Buffer.from(picture.data, "base64")` is the file.
+
+**Past the chat program, with `saveUrl`.** A picture is a few hundred kilobytes of
+base64 in a tool call, which a chat program may show the user or ask them to confirm.
+With a `saveUrl` the page first sends the file straight to your server:
+
+```
+POST <saveUrl>
+Content-Type: image/jpeg          (or image/png)
+
+<the file>
+```
+
+- An answer of 2xx is a save. Its JSON body, if it has one, is read as a save tool's
+  answer: `{"message": "…"}` is shown to the user.
+- Any other answer is an error, shown to the user with the `error` text of its JSON
+  body when there is one. The save tool is not called.
+- When the request cannot be made at all, the page calls the save tool with the same
+  picture, as if there were no `saveUrl`. So the save tool is always needed.
+
+That last case is the usual one until the chat program lets the page connect to your
+server: a chat program frames the page so that it reaches no host the server did not
+name. In MCP Apps, name the origin of `saveUrl` in the `_meta.ui.csp.connectDomains` of
+the page's resource:
+
+```json
+{ "ui": { "csp": { "connectDomains": ["https://my-server.example"] } } }
+```
+
+Without it, or in a chat program that does not read it, the page falls back to the save
+tool by itself.
+
+In that frame the page has no origin of its own, so for the browser the POST comes from
+another site and carries no cookies: answer it, and the `OPTIONS` request the browser
+sends before it, with `Access-Control-Allow-Origin: *` and
+`Access-Control-Allow-Headers: Content-Type`, and put in the URL itself what tells you
+which picture this is and that it may be stored (an id that cannot be guessed, made by
+the tool that opens the page). A page shown over `https` cannot post to an `http` URL,
+other than `localhost` in most browsers.
+
+[`examples/server.py`](examples/server.py) and [`examples/server.ts`](examples/server.ts)
+have this mode as `give_picture`, with the save tool only. It has not been tried in a
+chat program yet, only in the stand-in one of the tests and of the playground.
+
 ## Chat programs
 
 | | |
 |---|---|
 | Open WebUI 0.13.5 and 0.14.0 | Shows the page in the conversation. Offers no full window. Asks the user to confirm the save. Gives the page no storage, but lets it read a resource without asking: with a `strokesResource` the drawing is back when the conversation is opened again. |
 | Claude Desktop | Works with a local server. Follows its theme, saves without asking the user, offers the whole window, and keeps what is drawn when the user leaves the conversation and comes back. After the page changes, it shows the new one only once it has been quit and started again. |
-| Others | Not tried yet. The page speaks MCP Apps `2026-01-26` and uses only `ui/initialize`, `tools/call`, `resources/read` (where the host offers `serverResources`), `ui/request-display-mode`, size notifications and, for the theme, the host context. |
+| Others | Not tried yet. The page speaks MCP Apps `2026-01-26` and uses only `ui/initialize`, `tools/call`, `resources/read` (where the host offers `serverResources`), `ui/request-display-mode`, size notifications and, for the theme, the host context. With a `saveUrl`, it also asks the browser for that URL. |
 
 A chat program that does not show MCP Apps still calls your tool; the user just sees
 no page.
@@ -249,7 +369,8 @@ src/tools/    what the pointer does: brush, eraser, shapes, lasso, bucket, move.
               A new tool implements `Tool` and gets an entry in `toolbox.ts`
 src/view/     drawing the layers on the canvas, and the outline around them
 src/host/     the program that shows the page: `Host`, and MCP Apps over postMessage
-src/ui/       the editor that joins them, the list of regions, the page's elements
+src/ui/       the editor that joins them, the list of regions, the page's elements,
+              and picture mode, where the user gives a picture instead of drawing
 src/server/   the Node library: the page, the config, what was drawn as images
 python/       the same for a Python server
 ```

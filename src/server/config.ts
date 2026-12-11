@@ -1,4 +1,6 @@
-import { CONFIG_KEY, type CanvasConfigMessage, parseConfig, type ToolId } from "../core/config.js";
+import {
+  CONFIG_KEY, type CanvasConfigMessage, ConfigError, parseConfig, parsePictureConfig, type PictureConfigMessage, type ToolId,
+} from "../core/config.js";
 
 export interface CanvasConfigOptions {
   /** `mask`: paint over a picture. `sketch`: draw on a blank sheet. */
@@ -9,7 +11,7 @@ export interface CanvasConfigOptions {
   /** Called on Done with `saveArguments` plus the strokes as text. */
   saveTool: string;
   saveArguments?: Record<string, unknown>;
-  /** The picture to paint over (a mask) or to trace over (a sketch): its bytes. They travel in `_meta`, which a chat program does not show the model. */
+  /** The picture the page opens with, to paint over (a mask) or to trace over (a sketch): its bytes. They travel in `_meta`, which a chat program does not show the model. */
   image?: Uint8Array;
   imageMime?: string;
   /** A tool the page calls to get the picture, for chat programs that drop `_meta`. */
@@ -33,8 +35,76 @@ export interface CanvasConfigOptions {
   regions?: { max?: number; names?: string[] };
 }
 
-/** A config for the page. A mask needs `image`, `imageTool`, or both. */
-export function canvasConfig(options: CanvasConfigOptions): CanvasConfigMessage {
+/** Picture mode: the user does not draw, they give a picture of their own and the server gets it. */
+export interface PictureConfigOptions {
+  mode: "picture";
+  /** The picture is shrunk to fit inside these pixels, its shape kept. A smaller one comes as it is. */
+  maxWidth: number;
+  maxHeight: number;
+  /** Called as soon as a picture is given, with `saveArguments` plus the picture as `{ mimeType, data }`, `data` in base64. */
+  saveTool: string;
+  saveArguments?: Record<string, unknown>;
+  /** Name of the argument the picture goes in. Default `picture`. */
+  pictureArgument?: string;
+  /**
+   * An https or http URL the page first sends the picture to, as the body of a POST.
+   * The save tool is called only when the request cannot be made at all.
+   */
+  saveUrl?: string;
+  /** The picture the page opens with: the one already given, so the user sees it again. Its bytes travel in `_meta`. */
+  image?: Uint8Array;
+  imageMime?: string;
+  /** A tool the page calls to get that picture, for chat programs that drop `_meta`. */
+  imageTool?: string;
+  imageArguments?: Record<string, unknown>;
+  hint?: string;
+  saved?: string;
+}
+
+/** What only drawing takes: a mistake to pass with picture mode, from code that is not type-checked. */
+const FOR_DRAWING = ["width", "height", "tools", "brush", "regions", "strokesArgument", "strokesResource"];
+
+function pictureConfig(options: PictureConfigOptions): PictureConfigMessage {
+  for (const key of FOR_DRAWING) {
+    if ((options as unknown as Record<string, unknown>)[key] !== undefined) throw new ConfigError(`${key} is not for a picture`);
+  }
+  const config: PictureConfigMessage = {
+    version: 1,
+    mode: "picture",
+    maxWidth: options.maxWidth,
+    maxHeight: options.maxHeight,
+    saveTool: { name: options.saveTool, arguments: { ...options.saveArguments } },
+  };
+  if (options.pictureArgument !== undefined) config.pictureArgument = options.pictureArgument;
+  if (options.saveUrl !== undefined) config.saveUrl = options.saveUrl;
+  if (options.image) {
+    config.image = {
+      mimeType: options.imageMime ?? "image/jpeg",
+      data: Buffer.from(options.image).toString("base64"),
+    };
+  }
+  if (options.imageTool) config.imageTool = { name: options.imageTool, arguments: { ...options.imageArguments } };
+  if (options.hint || options.saved) {
+    config.labels = {
+      ...(options.hint ? { hint: options.hint } : {}),
+      ...(options.saved ? { saved: options.saved } : {}),
+    };
+  }
+  parsePictureConfig(config); // the page would refuse it for the same reasons
+  return config;
+}
+
+/**
+ * A config for the page. A mask needs `image`, `imageTool`, or both. With
+ * `mode: "picture"` the options are `PictureConfigOptions`.
+ */
+export function canvasConfig(options: PictureConfigOptions): PictureConfigMessage;
+export function canvasConfig(options: CanvasConfigOptions): CanvasConfigMessage;
+export function canvasConfig(options: CanvasConfigOptions | PictureConfigOptions): CanvasConfigMessage | PictureConfigMessage {
+  if (options.mode === "picture") return pictureConfig(options);
+  for (const key of ["maxWidth", "maxHeight", "pictureArgument", "saveUrl"]) {
+    if ((options as unknown as Record<string, unknown>)[key] !== undefined) throw new ConfigError(`${key} is for a picture`);
+  }
   const config: CanvasConfigMessage = {
     version: 1,
     mode: options.mode,
@@ -74,7 +144,7 @@ export function canvasConfig(options: CanvasConfigOptions): CanvasConfigMessage 
  * language model to read (a `message`, an id).
  */
 export function toolResult(
-  config: CanvasConfigMessage,
+  config: CanvasConfigMessage | PictureConfigMessage,
   told: Record<string, unknown> = {},
 ): { text: string; meta: Record<string, unknown> } {
   const { image: _picture, ...light } = config;

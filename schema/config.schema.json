@@ -2,28 +2,35 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/tcpassos/mcp-canvas/schema/config.schema.json",
   "title": "mcp-canvas config",
-  "description": "What a server tells the canvas page to do. It travels under the key \"mcp-canvas\" in the `_meta` of the result of the tool that opens the page, in its structured content, or in a JSON text block.",
+  "description": "What a server tells the canvas page to do: let the user paint over a picture, draw on a blank sheet, or give a picture of their own. It travels under the key \"mcp-canvas\" in the `_meta` of the result of the tool that opens the page, in its structured content, or in a JSON text block.",
   "type": "object",
-  "required": ["version", "mode", "width", "height", "saveTool"],
+  "required": ["version", "mode", "saveTool"],
+  "if": { "properties": { "mode": { "const": "picture" } } },
+  "then": { "required": ["maxWidth", "maxHeight"] },
+  "else": { "required": ["width", "height"] },
   "properties": {
     "version": { "const": 1 },
     "mode": {
-      "enum": ["mask", "sketch"],
-      "description": "mask: paint over a picture. sketch: draw on a blank sheet."
+      "enum": ["mask", "sketch", "picture"],
+      "description": "mask: paint over a picture. sketch: draw on a blank sheet. picture: the user draws nothing; they give a picture of their own (a file, a paste, a drop) and the server gets it. A picture has `maxWidth`, `maxHeight`, `pictureArgument` and `saveUrl`; the fields about drawing (`width`, `height`, `strokesArgument`, `strokesResource`, `tools`, `brush`, `regions`) are not read."
     },
-    "width": { "type": "integer", "minimum": 1, "maximum": 8192, "description": "Canvas width in pixels. Strokes are reported in these pixels." },
+    "width": { "type": "integer", "minimum": 1, "maximum": 8192, "description": "Canvas width in pixels. Strokes are reported in these pixels. A mask or a sketch." },
     "height": { "type": "integer", "minimum": 1, "maximum": 8192 },
+    "maxWidth": { "type": "integer", "minimum": 1, "maximum": 8192, "description": "Picture mode. With `maxHeight`, the pixels the user's picture is shrunk to fit inside, its shape kept. A smaller picture is sent as it is." },
+    "maxHeight": { "type": "integer", "minimum": 1, "maximum": 8192 },
     "image": {
       "type": "object",
-      "description": "The picture to paint over (a mask) or to trace over (a sketch), sent with the config.",
+      "description": "The picture the page opens with, sent with the config: to paint over (a mask), to trace over (a sketch), or, in picture mode, the one the user already gave, for them to see again.",
       "required": ["mimeType", "data"],
       "properties": {
         "mimeType": { "type": "string" },
         "data": { "type": "string", "description": "Base64." }
       }
     },
-    "imageTool": { "$ref": "#/$defs/toolCall", "description": "A tool the page calls to get the picture: the first image block of its result." },
-    "saveTool": { "$ref": "#/$defs/toolCall", "description": "Called to save (on Done, or when the mouse goes back to the chat) with `arguments` plus what was drawn as text: empty text when the user cleared a sheet that had been saved." },
+    "imageTool": { "$ref": "#/$defs/toolCall", "description": "A tool the page calls to get that picture: the first image block of its result. In picture mode a result with no image, or a failure, means none was given yet." },
+    "saveTool": { "$ref": "#/$defs/toolCall", "description": "Called to save (on Done, or when the mouse goes back to the chat) with `arguments` plus what was drawn as text: empty text when the user cleared a sheet that had been saved. In picture mode: called as soon as a picture is given, with `arguments` plus the picture as `{ \"mimeType\", \"data\" }`, `data` being the file in base64 (a PNG when part of the picture is transparent, a JPEG otherwise); not called when `saveUrl` answered." },
+    "pictureArgument": { "type": "string", "default": "picture", "description": "Picture mode. Name of the argument the picture goes in." },
+    "saveUrl": { "type": "string", "format": "uri", "pattern": "^https?://", "description": "Picture mode. An https or http URL the page first sends the picture to: a POST with the file as its body and `Content-Type: image/png` or `image/jpeg`. An answer of 2xx with a JSON body is read as a save tool's answer; any other answer is an error shown to the user, with the `error` text of its JSON body when it has one. Only when the request cannot be made at all (the chat program does not let the page connect there, or the network fails) is `saveTool` called." },
     "strokesArgument": { "type": "string", "default": "strokes", "description": "Name of the argument the strokes go in." },
     "strokesResource": { "type": "string", "description": "URI of a resource of the server whose text is what was last saved for this sheet (empty when nothing was). The page reads it as it opens, where the chat program lets a page read resources." },
     "tools": {
@@ -58,7 +65,7 @@
     "labels": {
       "type": "object",
       "properties": {
-        "hint": { "type": "string", "description": "Shown while the user draws." },
+        "hint": { "type": "string", "description": "Shown while the user draws, or until they give a picture." },
         "saved": { "type": "string", "description": "Shown after a save, unless the save tool answers with a `message`." }
       }
     }

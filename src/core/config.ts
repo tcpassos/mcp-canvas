@@ -1,7 +1,7 @@
 import { cleanName } from "./mark.js";
 
 /**
- * What a server tells the canvas to do. It arrives with the result of the tool that
+ * What a server tells the canvas to do when the user draws. It arrives with the result of the tool that
  * opened the page (see `findConfig`). `schema/config.schema.json` describes the same
  * thing for other languages.
  */
@@ -12,7 +12,7 @@ export interface CanvasConfig {
   /** Size of the canvas in pixels. Strokes are reported in these pixels. */
   readonly width: number;
   readonly height: number;
-  /** The picture to paint over (a mask) or to trace over (a sketch), sent with the config... */
+  /** The picture the page opens with, to paint over (a mask) or to trace over (a sketch), sent with the config... */
   readonly image?: InlineImage;
   /** ...or a tool the page calls to get it (the first image block of its result). */
   readonly imageTool?: ToolCall;
@@ -32,6 +32,32 @@ export interface CanvasConfig {
   readonly brush: BrushRange;
   /** Present when the user may paint several named regions (a mask only). */
   readonly regions?: Regions;
+}
+
+/**
+ * What a server tells the page in picture mode, where the user does not draw: they
+ * give a picture of their own (a file, a paste, a drop) and the server gets it.
+ */
+export interface PictureConfig {
+  readonly version: 1;
+  readonly mode: "picture";
+  /** The picture is shrunk to fit inside these pixels, its shape kept. A smaller one is sent as it is. */
+  readonly maxWidth: number;
+  readonly maxHeight: number;
+  /** The picture the page opens with: the one already given, so the user sees it again. Sent with the config... */
+  readonly image?: InlineImage;
+  /** ...or a tool the page calls to get it (the first image block of its result, when it has one). */
+  readonly imageTool?: ToolCall;
+  /** Called as soon as a picture is given, with `arguments` plus the picture as `{ mimeType, data }`. */
+  readonly saveTool: ToolCall;
+  /** Name of the argument the picture goes in. Default `picture`. */
+  readonly pictureArgument: string;
+  /**
+   * Where the page first sends the picture, as the body of a POST. The save tool is
+   * called only when the request cannot be made at all.
+   */
+  readonly saveUrl?: string;
+  readonly labels: Labels;
 }
 
 export const TOOL_IDS = ["brush", "eraser", "rect", "ellipse", "lasso", "fill", "move"] as const;
@@ -77,6 +103,21 @@ export interface CanvasConfigMessage {
   regions?: { max?: number; names?: string[] };
 }
 
+/** The picture mode's config as a server writes it: what `parsePictureConfig` accepts. */
+export interface PictureConfigMessage {
+  version: 1;
+  mode: "picture";
+  maxWidth: number;
+  maxHeight: number;
+  image?: InlineImage;
+  imageTool?: { name: string; arguments?: Record<string, unknown> };
+  saveTool: { name: string; arguments?: Record<string, unknown> };
+  pictureArgument?: string;
+  /** An https or http URL. */
+  saveUrl?: string;
+  labels?: Labels;
+}
+
 export interface InlineImage {
   readonly mimeType: string;
   /** Base64. */
@@ -89,7 +130,7 @@ export interface ToolCall {
 }
 
 export interface Labels {
-  /** Shown while the user draws. */
+  /** Shown while the user draws, or until they give a picture. */
   readonly hint?: string;
   /** Shown after a save, unless the save tool answers with a `message`. */
   readonly saved?: string;
@@ -177,16 +218,81 @@ function regions(value: unknown, mode: "mask" | "sketch"): Regions | undefined {
   return { max, names: cleaned };
 }
 
-/** Checks a config a server sent. Throws `ConfigError` naming what is wrong. */
+function inlineImage(value: unknown): InlineImage | undefined {
+  if (value === undefined) return undefined;
+  if (!isObject(value)) throw new ConfigError("image must be an object");
+  return { mimeType: text(value, "mimeType", "image"), data: text(value, "data", "image") };
+}
+
+function labels(value: unknown): Labels {
+  if (value !== undefined && !isObject(value)) throw new ConfigError("labels must be an object");
+  const optional = (key: "hint" | "saved"): string | undefined => {
+    const label = value?.[key];
+    if (label !== undefined && typeof label !== "string") throw new ConfigError(`labels.${key} must be text`);
+    return label;
+  };
+  const hint = optional("hint");
+  const saved = optional("saved");
+  return { ...(hint !== undefined ? { hint } : {}), ...(saved !== undefined ? { saved } : {}) };
+}
+
+/** Where a picture is posted: only a web address can be. */
+function saveUrl(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  let scheme = "";
+  try {
+    if (typeof value === "string") scheme = new URL(value).protocol;
+  } catch {
+    /* not a URL */
+  }
+  if (scheme !== "https:" && scheme !== "http:") throw new ConfigError("saveUrl must be an https or http URL");
+  return value as string;
+}
+
+/** Whether a config a server sent asks for picture mode, which has a config of its own. */
+export function isPictureConfig(value: unknown): boolean {
+  return isObject(value) && value["mode"] === "picture";
+}
+
+/**
+ * Checks a picture mode config a server sent. Throws `ConfigError` naming what is
+ * wrong. What is only for drawing (`width`, `tools`, ...) is not read.
+ */
+export function parsePictureConfig(value: unknown): PictureConfig {
+  if (!isObject(value)) throw new ConfigError("the canvas config must be an object");
+  if (value["version"] !== 1) throw new ConfigError("version must be 1");
+  if (value["mode"] !== "picture") throw new ConfigError("mode must be picture");
+  const inline = inlineImage(value["image"]);
+  const imageTool = value["imageTool"];
+  const pictureArgument = value["pictureArgument"];
+  if (pictureArgument !== undefined && (typeof pictureArgument !== "string" || !pictureArgument)) {
+    throw new ConfigError("pictureArgument must be text");
+  }
+  const url = saveUrl(value["saveUrl"]);
+  return {
+    version: 1,
+    mode: "picture",
+    maxWidth: side(value, "maxWidth"),
+    maxHeight: side(value, "maxHeight"),
+    ...(inline ? { image: inline } : {}),
+    ...(imageTool !== undefined ? { imageTool: toolCall(imageTool, "imageTool") } : {}),
+    saveTool: toolCall(value["saveTool"], "saveTool"),
+    pictureArgument: pictureArgument ?? "picture",
+    ...(url !== undefined ? { saveUrl: url } : {}),
+    labels: labels(value["labels"]),
+  };
+}
+
+/**
+ * Checks a config for drawing (a mask or a sketch) a server sent. Throws `ConfigError`
+ * naming what is wrong. Picture mode has `parsePictureConfig`.
+ */
 export function parseConfig(value: unknown): CanvasConfig {
   if (!isObject(value)) throw new ConfigError("the canvas config must be an object");
   if (value["version"] !== 1) throw new ConfigError("version must be 1");
   const mode = value["mode"];
-  if (mode !== "mask" && mode !== "sketch") throw new ConfigError("mode must be mask or sketch");
-  const image = value["image"];
+  if (mode !== "mask" && mode !== "sketch") throw new ConfigError("mode must be mask, sketch or picture");
   const imageTool = value["imageTool"];
-  const labels = value["labels"];
-  if (labels !== undefined && !isObject(labels)) throw new ConfigError("labels must be an object");
   const strokesArgument = value["strokesArgument"];
   if (strokesArgument !== undefined && (typeof strokesArgument !== "string" || !strokesArgument)) {
     throw new ConfigError("strokesArgument must be text");
@@ -195,18 +301,7 @@ export function parseConfig(value: unknown): CanvasConfig {
   if (strokesResource !== undefined && (typeof strokesResource !== "string" || !strokesResource)) {
     throw new ConfigError("strokesResource must be text");
   }
-  const optional = (key: "hint" | "saved"): string | undefined => {
-    const label = labels?.[key];
-    if (label !== undefined && typeof label !== "string") throw new ConfigError(`labels.${key} must be text`);
-    return label;
-  };
-  const hint = optional("hint");
-  const saved = optional("saved");
-  let inline: InlineImage | undefined;
-  if (image !== undefined) {
-    if (!isObject(image)) throw new ConfigError("image must be an object");
-    inline = { mimeType: text(image, "mimeType", "image"), data: text(image, "data", "image") };
-  }
+  const inline = inlineImage(value["image"]);
   if (mode === "mask" && !inline && imageTool === undefined) {
     throw new ConfigError("a mask needs image or imageTool");
   }
@@ -222,7 +317,7 @@ export function parseConfig(value: unknown): CanvasConfig {
     saveTool: toolCall(value["saveTool"], "saveTool"),
     strokesArgument: strokesArgument ?? "strokes",
     ...(strokesResource !== undefined ? { strokesResource } : {}),
-    labels: { ...(hint !== undefined ? { hint } : {}), ...(saved !== undefined ? { saved } : {}) },
+    labels: labels(value["labels"]),
     tools: tools(value["tools"], mode),
     brush: brush(value["brush"], mode, width),
     ...(several ? { regions: several } : {}),

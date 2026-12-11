@@ -1,7 +1,7 @@
 {
   "name": "mcp-canvas",
   "version": "0.1.0",
-  "description": "A light image canvas (mask painting, sketching) as an MCP App.",
+  "description": "A light page for pictures in a chat, as an MCP App: paint a mask, sketch, or give a picture of your own.",
   "scripts": {
     "test": "vitest run",
     "build": "tsc && vite build && tsc -p tsconfig.lib.json && node scripts/place.mjs && tsc -p tsconfig.examples.json",

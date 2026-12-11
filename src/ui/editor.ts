@@ -1,9 +1,12 @@
-import { type CanvasConfig, findConfig, type InlineImage, parseConfig, type ToolId } from "../core/config.js";
+import {
+  type CanvasConfig, findConfig, type InlineImage, isPictureConfig, parseConfig, parsePictureConfig, type PictureConfig,
+  type ToolId,
+} from "../core/config.js";
 import { CanvasDocument } from "../core/document.js";
 import { clamp, distance, type Point, type Size } from "../core/geometry.js";
 import { decodeLayers, encodeLayers, type Layer, type Mark, MARKS_MAX_CHARS } from "../core/mark.js";
 import { FIT, panBy, settle, type View, zoomAt } from "../core/viewport.js";
-import { type DisplayMode, type Host, payload, type ToolResult } from "../host/host.js";
+import { type DisplayMode, type Host, message, payload, type ToolResult } from "../host/host.js";
 import type { Modifiers, PointerPlace, SizedTool, Tool, ToolContext } from "../tools/tool.js";
 import { mergeLook, type Look } from "../host/look.js";
 import { toolbox, type ToolEntry } from "../tools/toolbox.js";
@@ -13,6 +16,7 @@ import type { Dom } from "./dom.js";
 import { applyLook } from "./theme.js";
 import { draftKey, Drafts } from "./drafts.js";
 import { icon, type IconName } from "./icons.js";
+import { PictureTaker } from "./picture.js";
 import { RegionList } from "./regions.js";
 
 /** One colour per region. A canvas without regions is painted in the first. */
@@ -44,6 +48,8 @@ export class Editor {
   private readonly regionList: RegionList;
 
   private config: CanvasConfig | null = null;
+  /** In picture mode there is no sheet: this takes the user's picture instead. */
+  private taker: PictureTaker | null = null;
   /** A tool result is being opened: a chat program may send it more than once. */
   private opening = false;
   private look: Look = {};
@@ -143,13 +149,20 @@ export class Editor {
   // ---- Opening -----------------------------------------------------------------
 
   private async open(result: ToolResult): Promise<void> {
-    if (this.config || this.opening) return;
+    if (this.config || this.taker || this.opening) return;
     this.opening = true;
     try {
       const found = findConfig(result);
       if (found === undefined) {
         payload(result); // throws with the tool's own words when it failed
         throw new Error("the tool sent no canvas config");
+      }
+      if (isPictureConfig(found)) {
+        const asked = parsePictureConfig(found);
+        this.taker = new PictureTaker(this.host, this.dom, asked, (text, kind) => this.say(text, kind));
+        // The picture given before is only shown: when it does not come, the page opens without it.
+        this.taker.open(this.picture(asked).catch(() => null));
+        return;
       }
       const config = parseConfig(found);
       const { dom } = this;
@@ -198,8 +211,9 @@ export class Editor {
     } catch (error) {
       this.config = null;
       this.say(`Could not open the canvas: ${message(error)}`, "error");
+    } finally {
+      this.opening = false;
     }
-    this.opening = false;
   }
 
   /** What the server last saved for this sheet, where it says and the host lets the page ask. */
@@ -269,8 +283,8 @@ export class Editor {
     this.sizes.eraser = { min: config.brush.min, max, size: Math.min(max, config.brush.size * (wider > 1 ? 6 : 1)) };
   }
 
-  /** The picture to paint over or to trace: sent with the config, or fetched with a tool. */
-  private async picture(config: CanvasConfig): Promise<InlineImage | null> {
+  /** The picture the page opens with: sent with the config, or fetched with a tool. */
+  private async picture(config: CanvasConfig | PictureConfig): Promise<InlineImage | null> {
     if (config.image) return config.image;
     if (!config.imageTool) return null;
     const result = await this.host.callTool(config.imageTool.name, config.imageTool.arguments);
@@ -453,7 +467,7 @@ export class Editor {
       this.layout();
       this.host.notifySize({
         width: Math.ceil(document.documentElement.scrollWidth),
-        height: Math.ceil(document.documentElement.scrollHeight),
+        height: Math.ceil(this.taker?.height ?? document.documentElement.scrollHeight),
       });
     }).observe(document.body);
   }
@@ -781,8 +795,4 @@ export class Editor {
     this.dom.status.textContent = text;
     this.dom.status.className = kind === "error" ? "error" : "";
   }
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
