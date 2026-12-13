@@ -48,7 +48,7 @@ stand-in chat around it, nothing to install.
 Your server picks which of the tools are offered.
 
 What it is for: inpainting masks and pose or layout sketches for image models, and any
-server that needs the user to mark, draw or hand over a picture, driven from a chat. It was taken out of [easel](https://github.com/tcpassos/easel).
+server that needs the user to mark, draw or hand over a picture, driven from a chat. It was taken out of [arthouse](https://github.com/tcpassos/arthouse).
 
 ## How it works
 
