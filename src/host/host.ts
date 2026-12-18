@@ -56,6 +56,18 @@ export function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The chat program answered the page's save with an error instead of the tool's result. */
+export class NotSent extends Error {}
+
+/**
+ * What the page says when the chat program did not pass a save on (some do not let a
+ * page call tools at all): plainly, that nothing was kept and what the chat said.
+ */
+export function notSentText(error: NotSent): string {
+  const why = error.message ? ` It said: ${error.message.slice(0, 200)}` : "";
+  return `The chat did not pass the save on, so nothing is kept.${why} Tell the chat in words what to change instead.`;
+}
+
 /** What a tool answered: its structured content, or its first JSON text block. */
 export function payload(result: ToolResult): Record<string, unknown> {
   if (result.isError) {

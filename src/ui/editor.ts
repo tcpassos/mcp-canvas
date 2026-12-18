@@ -6,7 +6,7 @@ import { CanvasDocument } from "../core/document.js";
 import { clamp, distance, type Point, type Size } from "../core/geometry.js";
 import { decodeLayers, encodeLayers, type Layer, type Mark, MARKS_MAX_CHARS } from "../core/mark.js";
 import { FIT, panBy, settle, type View, zoomAt } from "../core/viewport.js";
-import { type DisplayMode, type Host, message, payload, type ToolResult } from "../host/host.js";
+import { type DisplayMode, type Host, message, NotSent, notSentText, payload, type ToolResult } from "../host/host.js";
 import type { Modifiers, PointerPlace, SizedTool, Tool, ToolContext } from "../tools/tool.js";
 import { mergeLook, type Look } from "../host/look.js";
 import { toolbox, type ToolEntry } from "../tools/toolbox.js";
@@ -353,12 +353,14 @@ export class Editor {
       const answer = payload(await this.host.callTool(config.saveTool.name, {
         ...config.saveTool.arguments,
         [config.strokesArgument]: marks,
+      }).catch((error: unknown) => {
+        throw new NotSent(message(error));
       }));
       if (typeof answer["error"] === "string") throw new Error(answer["error"]);
       const told = typeof answer["message"] === "string" ? answer["message"] : undefined;
       this.say(told ?? (marks ? config.labels.saved : undefined) ?? (marks ? "Saved. Now say in the chat what to do with it." : "Nothing is saved for this sheet now."), "note");
     } catch (error) {
-      this.say(`Could not save: ${message(error)}`, "error");
+      this.say(error instanceof NotSent ? notSentText(error) : `Could not save: ${message(error)}`, "error");
       this.dom.done.hidden = false; // a way to try again without changing the drawing
     }
     free();

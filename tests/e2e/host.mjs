@@ -35,7 +35,9 @@ export function hostHtml(pageHtml, options) {
           answer({ content: [{ type: "text", text: "{}" }, { type: "image", ...options.image }] });
         } else {
           window.saved = msg.params;
-          answer(options.saveAnswer);
+          // As the Code tab of the Claude app does where page tool calls are off.
+          if (options.refuseCalls) send({ id: msg.id, error: { code: -32603, message: "Couldn't run that from the widget here." } });
+          else answer(options.saveAnswer);
         }
       }
     });

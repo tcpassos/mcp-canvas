@@ -1,6 +1,6 @@
 import type { InlineImage, PictureConfig } from "../core/config.js";
 import { fitInside } from "../core/geometry.js";
-import { type Host, message, payload } from "../host/host.js";
+import { type Host, message, NotSent, notSentText, payload } from "../host/host.js";
 import type { Dom } from "./dom.js";
 
 /** The kinds of file that are taken, and the largest one that is read. */
@@ -147,7 +147,7 @@ export class PictureTaker {
       const told = typeof answer["message"] === "string" ? answer["message"] : undefined;
       if (turn === this.turn) this.say(told ?? this.config.labels.saved ?? "Saved. Now say in the chat what to do with it.", "note");
     } catch (error) {
-      if (turn === this.turn) this.say(`Could not save: ${message(error)}`, "error");
+      if (turn === this.turn) this.say(error instanceof NotSent ? notSentText(error) : `Could not save: ${message(error)}`, "error");
     }
   }
 
@@ -168,6 +168,8 @@ export class PictureTaker {
       return payload(await this.host.callTool(config.saveTool.name, {
         ...config.saveTool.arguments,
         [config.pictureArgument]: picture,
+      }).catch((error: unknown) => {
+        throw new NotSent(message(error));
       }));
     }
     const body: unknown = await response.json().catch(() => undefined);
