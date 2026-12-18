@@ -120,6 +120,15 @@ await scenario("paints, undoes, redoes, clears, and saves the strokes", { toolRe
   await app.locator("#status", { hasText: "Area saved." }).waitFor();
 });
 
+await scenario("says plainly when the chat does not let the page save", { toolResult: meta(config()), refuseCalls: true }, async ({ page, app }) => {
+  await app.locator("#paint").waitFor();
+  const frame = await box(app);
+  await drag(page, { x: frame.x + 50, y: frame.y + 50 }, { x: frame.x + 150, y: frame.y + 60 });
+  await strokesSaved(page, app);
+  await app.locator("#status", { hasText: "The chat did not pass the save on, so nothing is kept." }).waitFor();
+  assert.match(await app.locator("#status").textContent(), /widget here\. Tell the chat in words/);
+});
+
 await scenario("keeps what is drawn for when the chat shows the page again", { toolResult: meta(config()) }, async ({ page, app, context }) => {
   await app.locator("#paint").waitFor();
   const frame = await box(app);
